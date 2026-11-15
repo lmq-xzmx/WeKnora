@@ -220,6 +220,13 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	r.GET("/auth/oidc/config", handler.GetOIDCConfig)
 	r.GET("/auth/oidc/url", handler.GetOIDCAuthorizationURL)
 	r.GET("/auth/oidc/callback", handler.OIDCRedirectCallback)
+	// 登录入口登记（admin only，2026-11-15）——
+	// 「开发机登录页挂哪些生产机的 Casdoor」在这里增删改，保存即生效
+	// （不用改 env、不用重启）。client_secret 不回显。
+	oidcRegistry := r.Group("/auth/oidc/registry", g.SystemAdmin())
+	oidcRegistry.GET("", handler.ListOIDCProviderRegistry)
+	oidcRegistry.POST("", handler.UpsertOIDCProviderRegistry)
+	oidcRegistry.DELETE("/:id", handler.DeleteOIDCProviderRegistry)
 	// 服务端到服务端的 SSO 桥：上层应用（如同一个 Casdoor 的 GEO-Knowledge）
 	// 用它已有的 IdP access_token 换发本系统 token，省掉浏览器跳转。
 	// 凭据就是 body 里的 token 本身，所以按未登录接口处理，但必须限流。

@@ -43,7 +43,8 @@ if [ ! -x "$BIN" ]; then
   NEED_BUILD=1
 else
   for f in "$REPO/cmd/server/main.go" "$REPO/internal/config/config.go" \
-           "$REPO/internal/handler/auth.go" "$REPO/internal/application/service/user.go"; do
+           "$REPO/internal/handler/auth.go" "$REPO/internal/application/service/user.go" \
+           "$REPO/internal/config/oidc_registry.go" "$REPO/internal/handler/oidc_registry.go"; do
     [ -f "$f" ] && [ "$f" -nt "$BIN" ] && NEED_BUILD=1 && break
   done
 fi

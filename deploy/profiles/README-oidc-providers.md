@@ -2,7 +2,13 @@
 
 > 开发机 WeKnora 的登录页同时挂**多个生产机的 Casdoor**，用户点哪个组织的账号，
 > 就经那台生产机的 Casdoor 认证完回到**开发机**。
-> **新增一台部署了 WeKnora 的生产机，必须在这里登记 + 在开发机 profile 里加一项。**
+> **新增一台部署了 WeKnora 的生产机，必须登记。**
+>
+> **登记入口：WeKnora 页面** → `http://localhost:5015/platform/oidc-providers`
+> （系统管理员可见）。增删改**保存即生效**，不用改 env、不用重启后端。
+> 这份 README 只作**台账与操作规程**，不替代页面。
+>
+> 落盘文件：`data/oidc_providers.json`（0600，已 gitignore —— 里面有 client_secret）。
 
 ## 一、当前登记（2026-11-15 实测）
 
@@ -47,7 +53,15 @@
    cat q.sql | ssh root@<机器> "docker exec -i casdoor-db-1 psql -U <user> -d casdoor -f -"
    # q.sql: select name, client_id, redirect_uris from application where name ilike '%weknora%';
    ```
-3. 在**开发机** `deploy/profiles/multiprov.local.env` 的 `OIDC_AUTH_PROVIDERS_JSON` 里加一项：
+3. 在**开发机 WeKnora 的「登录入口登记」页面**新增一条（推荐路径，**不用改 env、不用重启**）：
+   - 打开 `http://localhost:5015/platform/oidc-providers`（需系统管理员账号）
+   - 点「新增入口」填：标识 / 按钮文案 / Casdoor 地址 / client_id / client_secret / 机器号 / 机构 / 备注
+   - 保存后**登录页即刻多一个按钮**（刷新登录页可见）
+   - 落盘位置：`data/oidc_providers.json`（0600，**已 gitignore** —— 里面有 client_secret）
+   - `id` 用**短 ascii**（会进 URL 路径 `/<id>/login`）
+   - 页面会同时列出**来自 env** 的入口（source=env）：那几条不可删除；
+     编辑等于「登记接管」，需要重填一次 client_secret（env 里的密钥不回显也读不出来）
+4. （老办法，仍可用）改 `deploy/profiles/multiprov.local.env` 的 `OIDC_AUTH_PROVIDERS_JSON`：
    ```bash
    {"id":"<短id>","display_name":"<机构>账号（<机器> 生产机）",
     "issuer_url":"http://<casdoor>:3012","client_id":"<client_id>","client_secret":"<secret>"}
@@ -55,7 +69,8 @@
    - `id` 用**短 ascii**（会进 URL 路径 `/<id>/login`）
    - `display_name` 是登录页按钮文案
    - `client_secret` 只写在这个 `.local.env`（不入 git）
-4. 在**这台机器的 compose** 里把 frontend 的镜像变量与 backend 拆开（否则改前端会连后端一起动）：
+   - 改完要**重启后端**才生效（页面登记则不用）
+5. 在**这台机器的 compose** 里把 frontend 的镜像变量与 backend 拆开（否则改前端会连后端一起动）：
    ```yaml
    # frontend：独立 FRONTEND_VERSION
    image: .../weknora-ui:${FRONTEND_VERSION:-${WEKNORA_VERSION:-latest}}
@@ -63,10 +78,6 @@
    image: .../weknora-app:${WEKNORA_VERSION:-latest}
    ```
    并在 `.env` 里写 `FRONTEND_VERSION=<完整 sha>`
-5. 重启开发机后端：
-   ```bash
-   ./scripts/run-local.sh --profile multiprov.local --bg
-   ```
 6. 验证（开发机应多出一个按钮，生产机**不应**多）：
    ```bash
    curl -s http://127.0.0.1:5016/api/v1/auth/oidc/config | python3 -m json.tool

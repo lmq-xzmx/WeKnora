@@ -112,6 +112,13 @@ const router = createRouter({
           meta: { requiresInit: true, requiresAuth: true }
         },
         {
+          // 登录入口登记（admin）—— 登记哪些生产机的 Casdoor 能登录到本机
+          path: "oidc-providers",
+          name: "oidcProviders",
+          component: () => import("../views/system/OIDCProviders.vue"),
+          meta: { requiresInit: true, requiresAuth: true }
+        },
+        {
           path: "knowledge-bases",
           name: "knowledgeBaseList",
           component: () => import("../views/knowledge/KnowledgeBaseList.vue"),

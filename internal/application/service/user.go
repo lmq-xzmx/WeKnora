@@ -1747,7 +1747,9 @@ func (s *userService) getOIDCConfigForProvider(ctx context.Context, providerID s
 		// 「外部身份锚点」用它，保证老用户不受影响。
 		return base, strings.TrimSpace(base.IssuerURL), nil
 	}
-	providers := base.NormalizeOIDCProviders()
+	// EffectiveOIDCProviders = env 的 providers + 登录入口登记文件（2026-11-15）。
+	// 登记页面改完保存即生效 —— 授权地址与换 token 都得用登记里的 client_id/secret。
+	providers := base.EffectiveOIDCProviders()
 	for _, p := range providers {
 		if p.ID != providerID {
 			continue

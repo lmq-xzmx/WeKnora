@@ -37,6 +37,9 @@ export const useMenuStore = defineStore('menuStore', () => {
     { title: '', titleKey: 'toolbox.title', icon: 'toolbox', path: 'toolbox' },
     { title: '', titleKey: 'menu.organizations', icon: 'organization', path: 'organizations', requiredCapability: 'organizations' },
     { title: '', titleKey: 'menu.settings', icon: 'setting', path: 'settings' },
+    // 登录入口登记（admin）—— 登记哪些生产机的 Casdoor 能登录到本机。
+    // 标题用字面量：这页面向的是运维登记流程，不进 i18n（避免每次改文案都要同步 5 个语种）。
+    { title: '登录入口登记', icon: 'setting', path: 'oidc-providers' },
     { title: '', titleKey: 'menu.logout', icon: 'logout', path: 'logout' }
   ])
 
@@ -79,6 +82,11 @@ export const useMenuStore = defineStore('menuStore', () => {
         return false
       }
       if (item.path === 'organizations' && !authStore.hasRole('admin')) {
+        return false
+      }
+      // 登录入口登记是管理员功能 —— 普通成员侧栏不出现这个入口
+      // （后端 RBAC 才是最终闸门，见 middleware/rbac.go）
+      if (item.path === 'oidc-providers' && !authStore.hasRole('admin')) {
         return false
       }
       if (!deploymentCapabilities.isSupported(item.requiredCapability)) {

@@ -38,6 +38,8 @@ data/files/
 data/weknora.db
 data/weknora.db-wal
 data/weknora.db-shm
+# 登录入口登记：里面有 client_secret，绝不入 git
+data/oidc_providers.json
 skills-lock.json
 
 web/
@@ -80,3 +82,6 @@ docker-compose.override.yml
 
 # 本地含 Casdoor secret 的场景配置（不入 git）
 deploy/profiles/*.local.env
+
+# 取件用的本地素材库索引（含本机绝对路径，不入库）
+frontend/public/local-vault-index.json

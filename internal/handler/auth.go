@@ -454,7 +454,9 @@ func (h *AuthHandler) GetOIDCConfig(c *gin.Context) {
 	if h.configInfo != nil && h.configInfo.OIDCAuth != nil {
 		enabled = h.configInfo.OIDCAuth.Enable
 		providerDisplayName = strings.TrimSpace(h.configInfo.OIDCAuth.ProviderDisplayName)
-		for _, p := range h.configInfo.OIDCAuth.NormalizeOIDCProviders() {
+		// EffectiveOIDCProviders = env 的 providers + 登录入口登记文件（2026-11-15）。
+		// 登记页面改完保存即生效，不用改 env、不用重启。
+		for _, p := range h.configInfo.OIDCAuth.EffectiveOIDCProviders() {
 			providers = append(providers, types.OIDCProviderInfo{
 				ID:          p.ID,
 				DisplayName: p.DisplayName,
