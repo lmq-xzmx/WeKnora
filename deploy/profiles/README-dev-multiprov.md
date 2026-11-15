@@ -130,10 +130,15 @@ OIDC_AUTH_PROVIDERS_JSON='[
 | Casdoor | 应用 | 改了什么 |
 |---------|------|---------|
 | 434（36.213.66.254） | 「开发机for：43410253：weknora」`6652addd1eecb053980a` | redirect_uris 原本只有 `localhost:9000/callback`（老端口），已补 `localhost:5015` / `127.0.0.1:5015` / `localhost:5016` |
+| 457（36.212.140.68） | 「开发环境：weknora」`6afaa316e54e775f5152` | 专用开发机应用，redirect_uris 只有 `localhost:5015` |
 | 881（36.140.179.34） | 「生产机：weknora知识库」`70404d353ca3fd4331d7` | 追加 `localhost:5015` / `127.0.0.1:5015`（生产用户的 redirect 不变） |
 
 > 434 的生产应用 `yafiqg2udblos57q` 的 redirect_uri 只有公网地址，**不能**用于开发机登录。
 > 881 的 Casdoor DB 角色是 **root**（不是 postgres/casdoor）——查应用时别踩。
+
+**三台机器的完整登记 + 「新增一台生产机」的标准步骤**见
+[`README-oidc-providers.md`](README-oidc-providers.md)（2026-11-15 建；
+新增生产机时照那份做，别只改代码不登记）。
 
 
 ## 二、生产数据迁移（434 + 457 → 开发机）
