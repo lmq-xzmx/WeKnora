@@ -218,8 +218,9 @@
                 class="oidc-button" @click="handleOIDCLogin(btn.id)">
                 {{ oidcLoading && oidcLoadingProvider === btn.id ? $t('auth.redirectingToOIDC') : btn.label }}
               </t-button>
-              <!-- 开发机入口：本地账号（用户名密码）——生产是纯 OIDC，这里多一个开发用的入口 -->
-              <t-button theme="default" variant="outline" size="large" block
+              <!-- 开发机入口：本地账号（用户名密码）—— **只在开发机出现**。
+                   生产是纯 OIDC，不该出现开发向入口（import.meta.env.DEV 在构建产物里恒为 false）。 -->
+              <t-button v-if="isDevBuild" theme="default" variant="outline" size="large" block
                 :disabled="loading" class="oidc-button local-entry" @click="localLogin = true">
                 本地账号登录（开发机）
               </t-button>
@@ -449,6 +450,10 @@ const oidcProviderName = ref('')
 // 多 IdP（2026-11-09）：可用 IdP 列表。
 // 为空 = 单 IdP 老形态（渲染一个按钮，文案不变 —— 生产用户无感）。
 const oidcProviders = ref<Array<{ id: string; display_name: string }>>([])
+// 是否开发机构建（vite dev server 为 true；生产是构建产物，恒为 false）。
+// 用来把「本地账号登录（开发机）」这类**开发向入口**挡在生产之外 ——
+// 生产实例是纯 OIDC，出现开发入口会让人以为登录到了别处。
+const isDevBuild = import.meta.env.DEV
 // 当前正在跳转的 provider id —— 多按钮时只 disable 正在用的那个，
 // 其余按钮仍可点（换账号登录不用刷新页面）。
 const oidcLoadingProvider = ref('')
