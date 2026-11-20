@@ -1420,6 +1420,12 @@ type WikiBatchContext struct {
 	// three valid values.
 	ExtractionGranularity types.WikiExtractionGranularity
 
+	// MaxPagesPerIngest caps how many wiki pages a single document ingest
+	// may produce (0 = unlimited). Resolved once per batch from the
+	// KnowledgeBase's WikiConfig; see capExtractedPages for the exact
+	// semantics (the document's own summary page always counts as one).
+	MaxPagesPerIngest int
+
 	// ContentInstructions and ExtractionInstructions are KB-scoped business
 	// guidance. Stable citation, merge, taxonomy and JSON rules remain in the
 	// system templates and cannot be replaced by these fields.

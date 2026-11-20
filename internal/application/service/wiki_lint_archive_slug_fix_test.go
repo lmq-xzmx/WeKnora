@@ -43,7 +43,7 @@ func TestArchivePageReleasesSlug(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-1", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Knowledge 1", PageType: types.WikiPageTypeSummary,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Content: "x", Summary: "s",
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
@@ -72,7 +72,7 @@ func TestArchivePageReleasesSlug(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-2", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Knowledge 1 (rebuilt)", PageType: types.WikiPageTypeSummary,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Content: "y", Summary: "s2",
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}), "归档应释放 slug 唯一约束，同 slug 重建必须成功")
@@ -93,7 +93,7 @@ func TestArchivePageKeepsHistory(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-1", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Acme", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Content: "v1", Summary: "s",
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
@@ -135,7 +135,7 @@ func TestAutoFixEmptyContentArchivesAndReleasesSlug(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-empty", TenantID: 1, KnowledgeBaseID: kbID, Slug: "entity/empty",
 		Title: "Empty", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Content: "太短了", Summary: "s",
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
@@ -167,7 +167,7 @@ func TestAutoFixEmptyContentArchivesAndReleasesSlug(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-empty-2", TenantID: 1, KnowledgeBaseID: kbID, Slug: "entity/empty",
 		Title: "Empty (rebuilt)", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Content: "重建后的内容", Summary: "s",
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}), "AutoFix 归档后同 slug 必须能重建")

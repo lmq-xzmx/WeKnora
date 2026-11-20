@@ -86,7 +86,7 @@ func TestArchivedPageStillOccupiesSlugUniqueIndex(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-1", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Knowledge 1", PageType: types.WikiPageTypeSummary,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
 
@@ -119,7 +119,7 @@ func TestArchivedPageStillOccupiesSlugUniqueIndex(t *testing.T) {
 	err = repo.Create(ctx, &types.WikiPage{
 		ID: "page-2", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Knowledge 1 (rebuilt)", PageType: types.WikiPageTypeSummary,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	})
 	require.Error(t, err, "BUG 复现失败：归档页未占用 slug 唯一约束，同 slug 重建应当成功——若如此请更新 docs/self-governance/自维护改造评估.md §二·补二 V2")
@@ -143,7 +143,7 @@ func TestSoftDeletedPageFreesSlugForRebuild(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-1", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Acme", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
 
@@ -158,7 +158,7 @@ func TestSoftDeletedPageFreesSlugForRebuild(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-2", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Acme (rebuilt)", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}), "软删应释放 slug 唯一约束")
 }
@@ -180,7 +180,7 @@ func TestArchivedPageInvisibleToGetBySlugWhenDeletedAtSet(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-1", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Globex", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}))
 
@@ -197,7 +197,7 @@ func TestArchivedPageInvisibleToGetBySlugWhenDeletedAtSet(t *testing.T) {
 	require.NoError(t, repo.Create(ctx, &types.WikiPage{
 		ID: "page-2", TenantID: 1, KnowledgeBaseID: kbID, Slug: slug,
 		Title: "Globex (rebuilt)", PageType: types.WikiPageTypeEntity,
-		Status: types.WikiPageStatusPublished,
+		Status:  types.WikiPageStatusPublished,
 		Version: 1, CreatedAt: now, UpdatedAt: now,
 	}), "归档+软删应同时做到不可见与释放 slug")
 }

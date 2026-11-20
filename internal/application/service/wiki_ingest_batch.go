@@ -168,10 +168,12 @@ func (s *wikiIngestService) newWikiBatchContext(
 	granularity := types.WikiExtractionStandard
 	contentInstructions := ""
 	extractionInstructions := ""
+	maxPagesPerIngest := 0
 	if wikiConfig != nil {
 		granularity = wikiConfig.ExtractionGranularity.Normalize()
 		contentInstructions = wikiConfig.ContentInstructions
 		extractionInstructions = wikiConfig.ExtractionInstructions
+		maxPagesPerIngest = wikiConfig.MaxPagesPerIngest
 	}
 	return &WikiBatchContext{
 		SlugTitle: func(ctx context.Context, slug string) string {
@@ -184,6 +186,7 @@ func (s *wikiIngestService) newWikiBatchContext(
 			return m[kid]
 		},
 		ExtractionGranularity:  granularity,
+		MaxPagesPerIngest:      maxPagesPerIngest,
 		ContentInstructions:    contentInstructions,
 		ExtractionInstructions: extractionInstructions,
 	}
@@ -1290,12 +1293,32 @@ func (s *wikiIngestService) mapOneDocument(
 			return nil, nil, err
 		}
 	}
+	// P1-6: max_pages_per_ingest 硬上限（此前这个旋钮后端零消费者）。
+	//
+	// 截断必须发生在**引文标注与 Reduce 之前** —— 每个候选页后面跟着
+	// 一次引文标注 LLM + 一次 Reduce LLM，砍在这里才真的省钱。
+	// 详见 wiki_page_budget.go 的语义说明。
+	//
+	// 注意顺序：截断在「构造 summary 的 slug 清单」**之前**，这样
+	// summary 页不会链接到那些根本没被创建的页（不会产生死链）。
+	extractedEntities, extractedConcepts, droppedByBudget := capExtractedPages(
+		extractedEntities, extractedConcepts, batchCtx.MaxPagesPerIngest)
+	if droppedByBudget > 0 {
+		logger.Warnf(ctx,
+			"wiki ingest: doc %s hit max_pages_per_ingest=%d — dropped %d candidate page(s) (they will not be created)",
+			knowledgeID, batchCtx.MaxPagesPerIngest, droppedByBudget)
+		// slugItems 是 Pass 0 抽出的候选全集；截断后必须同步剪掉，
+		// 否则 summary 的链接清单里会出现根本没被创建的页（死链）。
+		slugItems = pruneSlugItems(slugItems, extractedEntities, extractedConcepts)
+	}
+
 	s.tracker().EndSpan(ctx, extractSpan, types.JSONMap{
-		"entities":         len(extractedEntities),
-		"concepts":         len(extractedConcepts),
-		"pass0_fallback":   pass0Failed,
-		"entities_preview": previewExtractedItems(extractedEntities, 8),
-		"concepts_preview": previewExtractedItems(extractedConcepts, 8),
+		"entities":          len(extractedEntities),
+		"concepts":          len(extractedConcepts),
+		"pass0_fallback":    pass0Failed,
+		"dropped_by_budget": droppedByBudget,
+		"entities_preview":  previewExtractedItems(extractedEntities, 8),
+		"concepts_preview":  previewExtractedItems(extractedConcepts, 8),
 	})
 
 	// Build slug listing for Summary's wiki-link input.
@@ -1600,20 +1623,22 @@ func (s *wikiIngestService) mapOneDocument(
 	// "wiki processing for this knowledge" time the user sees in the
 	// trace viewer, not just the LLM extraction slice.
 	mapStats := types.JSONMap{
-		"doc_title":        previewText(docTitle, 120),
-		"chunks":           len(chunks),
-		"candidate_slugs":  len(slugItems),
-		"cited_chunks":     len(citedChunkSet),
-		"uncited_slugs":    uncited,
-		"new_slugs":        len(newSlugs),
-		"updates":          len(updates),
-		"reparse_slugs":    reparseOverlap,
-		"stale_slugs":      staleCount,
-		"extracted_pages":  len(extractedPages),
-		"summary_chars":    utf8.RuneCountInString(docSummary),
-		"pass0_fallback":   pass0Failed,
-		"classify_batches": batchCount,
-		"summary_preview":  previewText(docSummaryLine, 160),
+		"doc_title":            previewText(docTitle, 120),
+		"chunks":               len(chunks),
+		"candidate_slugs":      len(slugItems),
+		"cited_chunks":         len(citedChunkSet),
+		"uncited_slugs":        uncited,
+		"new_slugs":            len(newSlugs),
+		"updates":              len(updates),
+		"reparse_slugs":        reparseOverlap,
+		"stale_slugs":          staleCount,
+		"extracted_pages":      len(extractedPages),
+		"summary_chars":        utf8.RuneCountInString(docSummary),
+		"pass0_fallback":       pass0Failed,
+		"classify_batches":     batchCount,
+		"dropped_by_budget":    droppedByBudget,
+		"max_pages_per_ingest": batchCtx.MaxPagesPerIngest,
+		"summary_preview":      previewText(docSummaryLine, 160),
 	}
 
 	return &docIngestResult{

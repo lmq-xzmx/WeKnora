@@ -67,9 +67,9 @@ func TestAutoFixDryRunDoesNotWrite(t *testing.T) {
 		Status: types.WikiPageStatusPublished,
 		Content: "这段正文刻意写得很长，超过 empty_content 检查的五十字符阈值，" +
 			"这样它就不会被 empty_content 分支捕获，只剩 stale_ref 一个动作。",
-		Summary:  "s",
+		Summary:    "s",
 		SourceRefs: types.StringArray{"knowledge-dead"},
-		Version:  1, CreatedAt: now, UpdatedAt: now,
+		Version:    1, CreatedAt: now, UpdatedAt: now,
 	}))
 
 	kbSvc := &dryRunKBService{kb: &types.KnowledgeBase{
@@ -123,9 +123,9 @@ func TestAutoFixDryRunAndRealRunProduceSamePlan(t *testing.T) {
 		Status: types.WikiPageStatusPublished,
 		Content: "这段正文刻意写得很长，超过 empty_content 检查的五十字符阈值，" +
 			"这样它就不会被 empty_content 分支捕获，只剩 stale_ref 一个动作。",
-		Summary:  "s",
+		Summary:    "s",
 		SourceRefs: types.StringArray{"knowledge-dead"},
-		Version:  1, CreatedAt: now, UpdatedAt: now,
+		Version:    1, CreatedAt: now, UpdatedAt: now,
 	}))
 
 	kbSvc := &dryRunKBService{kb: &types.KnowledgeBase{
