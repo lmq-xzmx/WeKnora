@@ -20,11 +20,12 @@ import (
 
 // WikiPageHandler handles HTTP requests for wiki page operations
 type WikiPageHandler struct {
-	wikiService   interfaces.WikiPageService
-	kbService     interfaces.KnowledgeBaseService
-	lintService   *service.WikiLintService
-	auditService  interfaces.AuditLogService
-	memoryService interfaces.MemoryService
+	wikiService     interfaces.WikiPageService
+	kbService       interfaces.KnowledgeBaseService
+	lintService     *service.WikiLintService
+	conflictService *service.WikiConflictService
+	auditService    interfaces.AuditLogService
+	memoryService   interfaces.MemoryService
 }
 
 // NewWikiPageHandler creates a new wiki page handler
@@ -32,15 +33,17 @@ func NewWikiPageHandler(
 	wikiService interfaces.WikiPageService,
 	kbService interfaces.KnowledgeBaseService,
 	lintService *service.WikiLintService,
+	conflictService *service.WikiConflictService,
 	auditService interfaces.AuditLogService,
 	memoryService interfaces.MemoryService,
 ) *WikiPageHandler {
 	return &WikiPageHandler{
-		wikiService:   wikiService,
-		kbService:     kbService,
-		lintService:   lintService,
-		auditService:  auditService,
-		memoryService: memoryService,
+		wikiService:     wikiService,
+		kbService:       kbService,
+		lintService:     lintService,
+		conflictService: conflictService,
+		auditService:    auditService,
+		memoryService:   memoryService,
 	}
 }
 
@@ -930,6 +933,43 @@ func (h *WikiPageHandler) ListIssues(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, issues)
+}
+
+// ListConflicts godoc
+// @Summary      List the wiki conflict register
+// @Description  Lists the disagreements recorded on wiki pages, joined with the structural findings still open on the same pages
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path   string  true   "Knowledge base ID"
+// @Param        status query  string  false  "Filter by status (pending, resolved, ignored)"
+// @Param        limit  query  int     false  "Max rows (default 100, max 500)"
+// @Success      200  {object}  types.WikiConflictList
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/conflicts [get]
+func (h *WikiPageHandler) ListConflicts(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if h.conflictService == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "conflict register is not available"})
+		return
+	}
+
+	limit := 100
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	list, err := h.conflictService.ListConflicts(c.Request.Context(), kbID, c.Query("status"), limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, list)
 }
 
 // UpdateIssueStatus godoc

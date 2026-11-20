@@ -390,6 +390,8 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 
 		// Issues
 		wikiRead.GET("/issues", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListIssues)
+		// 冲突登记簿（P2-2）：语义分歧 + 同页未裁决的结构性发现，按 kb_id+page_id 关联。
+		wikiRead.GET("/conflicts", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListConflicts)
 		wiki.PUT("/issues/:issue_id/status", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.UpdateIssueStatus)
 	}
 }

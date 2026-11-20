@@ -61,6 +61,9 @@
       </div>
     </div>
 
+    <!-- 冲突登记簿（P2-2） -->
+    <WikiConflictRegister :knowledge-base-id="knowledgeBaseId" />
+
     <!-- 问题清单 -->
     <t-loading v-if="loading" size="small" class="health-loading" />
     <div v-else-if="!findings.length" class="health-empty">{{ T.noIssues }}</div>
@@ -94,6 +97,7 @@ import {
   type WikiLintFindingSummary,
 } from '@/api/knowledge-base'
 import { listWikiPages } from '@/api/wiki'
+import WikiConflictRegister from './WikiConflictRegister.vue'
 
 /**
  * Wiki 健康面板（台账 + 发布闸门）。

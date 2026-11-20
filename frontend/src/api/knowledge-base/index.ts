@@ -812,6 +812,43 @@ export function setWikiPageStale(kbId: string, slug: string, stale: boolean) {
   return post(`/api/v1/knowledgebase/${kbId}/wiki/stale`, { slug, stale });
 }
 
+export interface WikiConflictEntry {
+  issue_id: string;
+  page_id: string;
+  slug: string;
+  issue_type: string;
+  description: string;
+  status: 'pending' | 'resolved' | 'ignored';
+  authority_priority: number;
+  authority_note: string;
+  reported_by: string;
+  suspected_knowledge_ids?: string[];
+  created_at: string;
+  updated_at: string;
+  /** 同页还没处理的结构性发现数（lint 台账，按 kb_id+page_id 关联）。 */
+  open_findings: number;
+  finding_types?: string[];
+}
+
+export interface WikiConflictList {
+  items: WikiConflictEntry[];
+  total: number;
+}
+
+/** 冲突登记簿：语义分歧 + 同页未裁决的结构性发现。 */
+export function listWikiConflicts(
+  kbId: string,
+  params?: { status?: string; limit?: number },
+) {
+  const query = new URLSearchParams();
+  if (params?.status) query.set('status', params.status);
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return get(
+    `/api/v1/knowledgebase/${kbId}/wiki/conflicts${qs ? `?${qs}` : ''}`,
+  ) as Promise<WikiConflictList>;
+}
+
 /**
  * Close a conflict and record why one side won.
  *
