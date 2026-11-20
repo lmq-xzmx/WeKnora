@@ -409,11 +409,21 @@ func (s *wikiPageService) DeletePage(ctx context.Context, kbID string, slug stri
 		return err
 	}
 
-	// Drop the snapshot history too: the page is gone from every read path,
-	// so its revisions are unreachable rows holding full content bodies.
-	// Best-effort — the page is already deleted and cannot be rolled back.
+	// Archive the snapshot history rather than destroying it.
+	//
+	// This used to be a hard delete, which made a misjudged deletion
+	// irreversible: the page row survived as a soft delete but every
+	// snapshot of its content was destroyed, and there was no product-level
+	// restore path. AutoFix's stale_ref branch triggers this code (and
+	// production 43410253 carries 450 pages deleted that way), so the risk
+	// was live rather than theoretical.
+	//
+	// repo.DeleteRevisionsByPage is now a SOFT delete (WikiPageRevision has
+	// a DeletedAt column as of migration 000116), so the snapshots survive
+	// for forensics and restoration while dropping out of every read path.
+	// Best-effort — the page itself is already deleted.
 	if err := s.repo.DeleteRevisionsByPage(ctx, page.ID); err != nil {
-		logger.Warnf(ctx, "delete wiki page revisions for %s failed: %v", page.ID, err)
+		logger.Warnf(ctx, "archive wiki page revisions for %s failed: %v", page.ID, err)
 	}
 
 	// Delete synced chunk

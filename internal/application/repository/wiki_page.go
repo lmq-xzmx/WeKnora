@@ -216,12 +216,25 @@ func (r *wikiPageRepository) GetRevision(
 // PruneRevisions applies the two-tier retention described by req: the soft
 // cap only touches snapshots whose author is listed as prunable, the hard cap
 // applies to everything.
+//
+// Tier semantics after the soft-delete change (WikiPageRevision gained a
+// DeletedAt column):
+//   - soft cap → SOFT delete (rows stay, recoverable). This is what "soft
+//     cap" was always meant to express: the snapshot falls out of the recent
+//     window but its content is not destroyed.
+//   - hard cap → HARD delete. The hard cap is the storage backstop (200
+//     versions per page); beyond it, rows are physically removed.
+//
+// The distinction matters because DeleteRevisionsByPage is now a soft delete
+// too — if the hard cap were also soft, the wiki would accumulate revision
+// rows forever and the hard cap would stop bounding storage.
 func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiRevisionPruneRequest) error {
 	if req.PageID == "" {
 		return nil
 	}
 	db := r.db.WithContext(ctx)
 	if req.KeepFromVersion > 0 && len(req.PrunableSources) > 0 {
+		// Soft delete: GORM sets deleted_at because the model has DeletedAt.
 		if err := db.
 			Where("page_id = ? AND version < ? AND edit_source IN ?",
 				req.PageID, req.KeepFromVersion, req.PrunableSources).
@@ -230,7 +243,9 @@ func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiR
 		}
 	}
 	if req.HardKeepFromVersion > 0 {
+		// Hard delete: Unscoped bypasses the soft-delete filter.
 		if err := db.
+			Unscoped().
 			Where("page_id = ? AND version < ?", req.PageID, req.HardKeepFromVersion).
 			Delete(&types.WikiPageRevision{}).Error; err != nil {
 			return err
@@ -239,10 +254,19 @@ func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiR
 	return nil
 }
 
-// DeleteRevisionsByPage hard-deletes a page's whole snapshot history. Pages
-// themselves are soft-deleted, but a soft-deleted page is unreachable through
-// every read path, so its snapshots would be dead weight — and they are the
-// bulkiest rows the wiki stores.
+// DeleteRevisionsByPage soft-deletes a page's whole snapshot history.
+//
+// It USED to hard-delete. That made an AutoFix misjudgement irreversible:
+// the page row itself survives as a soft delete (recoverable with SQL), but
+// every snapshot of its content was destroyed, and the repo has no
+// Unscoped/Restore path. Production (43410253) carries 450 soft-deleted
+// pages, so this path is live rather than theoretical.
+//
+// Soft-deleting keeps the snapshots queryable for forensics and restorable,
+// at the cost of storage — revisions are the bulkiest rows the wiki stores.
+// The trade is deliberate: an unrecoverable content loss is worse than disk.
+// Callers that genuinely want the rows gone (KB deletion) use
+// deleteRevisionsByTenantAndKnowledgeBase, which is still a hard delete.
 func (r *wikiPageRepository) DeleteRevisionsByPage(ctx context.Context, pageID string) error {
 	if pageID == "" {
 		return nil
@@ -1254,14 +1278,24 @@ func (r *wikiPageRepository) DeleteFoldersByKnowledgeBaseID(
 }
 
 // DeleteRevisionsByKnowledgeBaseID hard-deletes all wiki page revisions in a
-// knowledge base. wiki_page_revisions has no deleted_at column — it stores
-// immutable snapshots, not soft-deletable rows — so GORM's Delete falls back
-// to a physical DELETE, same as DeleteRevisionsByPage but scoped to the KB
-// via the indexed knowledge_base_id column.
+// knowledge base.
+//
+// It must stay a PHYSICAL delete even though the model now carries a
+// DeletedAt column (migration 000116): deleting the whole knowledge base is
+// the user's explicit "discard everything" action, and it is expected to
+// reclaim the storage that revisions occupy — they are the bulkiest rows the
+// wiki stores. The soft-delete semantics added for per-page archiving apply
+// to DeleteRevisionsByPage, not here.
 func (r *wikiPageRepository) DeleteRevisionsByKnowledgeBaseID(
 	ctx context.Context, tenantID uint64, kbID string,
 ) error {
-	return r.deleteByTenantAndKnowledgeBase(ctx, tenantID, kbID, &types.WikiPageRevision{})
+	if kbID == "" {
+		return nil
+	}
+	return r.db.WithContext(ctx).
+		Unscoped().
+		Where("tenant_id = ? AND knowledge_base_id = ?", tenantID, kbID).
+		Delete(&types.WikiPageRevision{}).Error
 }
 
 // DeleteIssuesByKnowledgeBaseID soft-deletes all wiki page issues in a

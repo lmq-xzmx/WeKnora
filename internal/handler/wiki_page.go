@@ -1069,10 +1069,11 @@ func (h *WikiPageHandler) Lint(c *gin.Context) {
 
 // AutoFix godoc
 // @Summary      Auto-fix wiki issues
-// @Description  Automatically fix fixable wiki issues (broken links, etc.)
+// @Description  Automatically fix fixable wiki issues (broken links, etc.). Pass dry_run=true to preview without writing.
 // @Tags         Wiki
 // @Produce      json
-// @Param        kb_id  path  string  true  "Knowledge base ID"
+// @Param        kb_id    path   string  true   "Knowledge base ID"
+// @Param        dry_run  query  bool    false  "Preview only: report what would be changed without writing"
 // @Success      200  {object}  map[string]interface{}
 // @Security     Bearer
 // @Router       /knowledgebase/{kb_id}/wiki/auto-fix [post]
@@ -1083,11 +1084,29 @@ func (h *WikiPageHandler) AutoFix(c *gin.Context) {
 		return
 	}
 
-	fixed, err := h.lintService.AutoFix(c.Request.Context(), kbID)
+	// dry_run=true 只做检测与计划，不产生任何写操作。AutoFix 的 stale_ref
+	// 分支会物理删除 revisions（不可逆），所以护栏落地前应先用演练看清
+	// 「将会做什么」。
+	opts := &service.AutoFixOptions{DryRun: c.Query("dry_run") == "true"}
+
+	result, err := h.lintService.AutoFix(c.Request.Context(), kbID, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"fixed": fixed, "message": fmt.Sprintf("Auto-fixed %d issues", fixed)})
+	if opts.DryRun {
+		c.JSON(http.StatusOK, gin.H{
+			"dry_run": true,
+			"planned": result.Planned,
+			"actions": result.Actions,
+			"message": fmt.Sprintf("Dry run: %d issues would be fixed (nothing was written)", result.Planned),
+		})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"fixed":   result.Fixed,
+		"message": fmt.Sprintf("Auto-fixed %d issues", result.Fixed),
+	})
 }

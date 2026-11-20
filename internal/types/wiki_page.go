@@ -333,6 +333,20 @@ type WikiPageRevision struct {
 	// When this version was authored (the page's updated_at while current).
 	EditedAt  time.Time `json:"edited_at"`
 	CreatedAt time.Time `json:"created_at"`
+	// DeletedAt makes the snapshot soft-deletable.
+	//
+	// Why: deleting a wiki page used to HARD-delete its whole revision
+	// history (repo.DeleteRevisionsByPage), which made an AutoFix misjudgement
+	// irreversible — the page row survived as a soft delete (recoverable with
+	// SQL) but every snapshot of its content was gone, and the repo has no
+	// Unscoped/Restore path. Production (43410253) has 450 such soft-deleted
+	// pages, so the path is live, not theoretical.
+	//
+	// With a DeletedAt column, a deleted page's snapshots are archived rather
+	// than destroyed: the rows stay queryable for forensics and can be
+	// restored, at the cost of some storage (revisions are the bulkiest rows
+	// the wiki stores — see DeleteRevisionsByPage's old comment).
+	DeletedAt gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 }
 
 // TableName specifies the database table name

@@ -204,7 +204,17 @@ func TestPipelineChurnDoesNotEvictHumanRevisions(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestDeletePageDropsRevisionHistory(t *testing.T) {
+// TestDeletePageArchivesRevisionHistory 断言删页后快照被**归档**而非销毁。
+//
+// 这个测试原先叫 TestDeletePageDropsRevisionHistory，断言删页后 revisions
+// 被物理删除（「a deleted page must not leave unreachable content snapshots
+// behind」）。P1-4a 改了语义：AutoFix 的 stale_ref 分支会走到 DeletePage，
+// 而物理删除 revisions 让一次误判变成**不可逆**的内容丢失——生产 43410253
+// 有 450 个这样被删的页，这条路径是活的。
+//
+// 现在 revisions 走软删（migration 000116）：默认查询看不到，但 Unscoped
+// 仍能取回内容，供取证与恢复。
+func TestDeletePageArchivesRevisionHistory(t *testing.T) {
 	ctx, h, db := newWikiRevisionTestService(t)
 	const kb = "kb-del-rev"
 
@@ -224,7 +234,15 @@ func TestDeletePageDropsRevisionHistory(t *testing.T) {
 
 	require.NoError(t, h.svc.DeletePage(ctx, kb, "concept/doomed"))
 
-	var after int64
-	require.NoError(t, db.Model(&types.WikiPageRevision{}).Where("page_id = ?", page.ID).Count(&after).Error)
-	require.Zero(t, after, "a deleted page must not leave unreachable content snapshots behind")
+	// 默认读路径看不到归档的快照（软删语义生效）。
+	var visible int64
+	require.NoError(t, db.Model(&types.WikiPageRevision{}).Where("page_id = ?", page.ID).Count(&visible).Error)
+	require.Zero(t, visible, "archived snapshots must not surface in normal reads")
+
+	// 但快照本身没有被销毁 —— Unscoped 仍能取回，内容可恢复。
+	var archived int64
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("page_id = ?", page.ID).Count(&archived).Error)
+	require.Equal(t, int64(1), archived,
+		"revisions must be archived, not destroyed — an AutoFix misjudgement must be recoverable")
 }

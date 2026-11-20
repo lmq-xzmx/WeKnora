@@ -342,12 +342,47 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 	return report, nil
 }
 
-// AutoFix attempts to automatically fix fixable issues
-func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error) {
+// AutoFixOptions 控制 AutoFix 的行为。
+//
+// DryRun 是 P1-4a 引入的安全阀：AutoFix 的 stale_ref 分支会走到 DeletePage，
+// 而 DeletePage 会连带物理删除该页的全部 revisions（见 wikiPageService.DeletePage
+// 的 DeleteRevisionsByPage 调用）——也就是说，一次误判就会造成**不可逆**的
+// 内容丢失（页面行是软删、可经 SQL 捞回，但版本历史被物理删除且全仓无
+// Unscoped/Restore 路径）。
+//
+// 生产实测（43410253）显示这条路径确实在跑：450 个软删页说明 AutoFix 删过页。
+// 因此在护栏到位之前，dry-run 让操作者能先看到「将会做什么」再决定是否执行。
+type AutoFixOptions struct {
+	// DryRun 为 true 时只做检测与计划，不产生任何写操作。
+	DryRun bool
+}
+
+// AutoFixResult 描述一次 AutoFix 的执行结果。
+type AutoFixResult struct {
+	// Fixed 是实际执行的修复条数。
+	Fixed int
+	// Planned 是在 DryRun 下「将会执行」的修复条数。
+	Planned int
+	// Actions 按顺序列出将要执行/已执行的动作，供人工复核。
+	Actions []string
+	// DryRun 标记本次结果是否来自演练。
+	DryRun bool
+}
+
+// AutoFix attempts to automatically fix fixable issues.
+//
+// opts 为 nil 时等价于 AutoFixOptions{}（直接执行，不演练）。
+func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFixOptions) (*AutoFixResult, error) {
 	report, err := s.RunLint(ctx, kbID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
+
+	effective := AutoFixOptions{}
+	if opts != nil {
+		effective = *opts
+	}
+	result := &AutoFixResult{DryRun: effective.DryRun}
 
 	fixed := 0
 	for _, issue := range report.Issues {
@@ -366,6 +401,12 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error)
 			if err != nil {
 				continue
 			}
+			if effective.DryRun {
+				result.Planned++
+				result.Actions = append(result.Actions,
+					fmt.Sprintf("would strip [[%s]] from page %s", issue.TargetSlug, issue.PageSlug))
+				continue
+			}
 			target := issue.TargetSlug
 			page.Content = strings.ReplaceAll(page.Content, "[["+target+"]]", target)
 			if err := s.wikiService.UpdateAutoLinkedContent(ctx, page); err == nil {
@@ -382,6 +423,12 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error)
 			if page.PageType == types.WikiPageTypeIndex {
 				continue
 			}
+			if effective.DryRun {
+				result.Planned++
+				result.Actions = append(result.Actions,
+					fmt.Sprintf("would archive empty page %s", issue.PageSlug))
+				continue
+			}
 			page.Status = types.WikiPageStatusArchived
 			if _, err := s.wikiService.UpdatePage(ctx, page); err == nil {
 				fixed++
@@ -393,6 +440,9 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error)
 			// an orphan summary page is worse than removing it, because the
 			// model would still link to it from other pages and the
 			// wiki_read_source_doc drill-down would always fail.
+			//
+			// ⚠️ 这条分支会走 DeletePage，而 DeletePage 会物理删除该页的
+			// 全部 revisions（不可逆）。dry-run 下只报告，不执行。
 			if issue.TargetSlug == "" {
 				continue
 			}
@@ -405,10 +455,22 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error)
 			}
 			remaining := removeSourceRef(page.SourceRefs, issue.TargetSlug)
 			if len(remaining) == 0 {
+				if effective.DryRun {
+					result.Planned++
+					result.Actions = append(result.Actions,
+						fmt.Sprintf("would DELETE page %s (no live source left; its revisions would be archived, recoverable)", issue.PageSlug))
+					continue
+				}
 				if err := s.wikiService.DeletePage(ctx, kbID, page.Slug); err == nil {
 					fixed++
 				}
 			} else if len(remaining) != len(page.SourceRefs) {
+				if effective.DryRun {
+					result.Planned++
+					result.Actions = append(result.Actions,
+						fmt.Sprintf("would drop stale source ref %s from page %s", issue.TargetSlug, issue.PageSlug))
+					continue
+				}
 				page.SourceRefs = remaining
 				if err := s.wikiService.UpdatePageMeta(ctx, page); err == nil {
 					fixed++
@@ -422,6 +484,11 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string) (int, error)
 		_ = s.wikiService.RebuildLinks(ctx, kbID)
 	}
 
+	result.Fixed = fixed
+	if effective.DryRun {
+		logger.Infof(ctx, "wiki auto-fix (dry-run): KB %s — would fix %d issues", kbID, result.Planned)
+		return result, nil
+	}
 	logger.Infof(ctx, "wiki auto-fix: KB %s — fixed %d issues", kbID, fixed)
-	return fixed, nil
+	return result, nil
 }
