@@ -558,7 +558,9 @@ func TestPruneRevisionsKeepsHumanEditsUntilHardCap(t *testing.T) {
 	require.ErrorIs(t, err, ErrWikiPageNotFound)
 	assert.Equal(t, int64(types.WikiMaxRevisionsPerPage+2), countWikiRevisions(t, db, page.ID))
 
-	// Hard cap ignores authorship.
+	// Hard cap ignores authorship — but it is a SOFT delete now
+	// (「先软删，等一切安全再物理删」): the row leaves the visible
+	// history, the row itself stays on disk until a human purges it.
 	require.NoError(t, repo.PruneRevisions(ctx, types.WikiRevisionPruneRequest{
 		PageID:              page.ID,
 		KeepFromVersion:     121 - types.WikiMaxRevisionsPerPage,
@@ -568,6 +570,58 @@ func TestPruneRevisionsKeepsHumanEditsUntilHardCap(t *testing.T) {
 	_, err = repo.GetRevision(ctx, page.KnowledgeBaseID, page.ID, 1)
 	require.ErrorIs(t, err, ErrWikiPageNotFound)
 	assert.Equal(t, int64(21), countWikiRevisions(t, db, page.ID))
+
+	// The rows are still there — soft-deleted, recoverable.
+	var softDeleted int64
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("page_id = ? AND deleted_at IS NOT NULL", page.ID).Count(&softDeleted).Error)
+	assert.Positive(t, softDeleted, "硬上限不得物理删除快照")
+}
+
+// TestPurgeSoftDeletedRevisionsIsManualAndScoped 断言物理清理是
+// 「手动 + 按 KB 限定 + 需要明确 cutoff」的三件事。
+func TestPurgeSoftDeletedRevisionsIsManualAndScoped(t *testing.T) {
+	db := setupWikiPagesTestDB(t)
+	repo := NewWikiPageRepository(db)
+	ctx := context.Background()
+
+	kbA := makeWikiPage("kb-purge-a", "concept/a", types.WikiPageTypeConcept, types.WikiPageStatusPublished)
+	kbB := makeWikiPage("kb-purge-b", "concept/b", types.WikiPageTypeConcept, types.WikiPageStatusPublished)
+	require.NoError(t, repo.Create(ctx, kbA))
+	require.NoError(t, repo.Create(ctx, kbB))
+	const kbAID = "kb-purge-a"
+	const kbBID = "kb-purge-b"
+	require.NoError(t, db.Create(makeWikiRevision(kbA, 1, types.WikiEditSourceUser)).Error)
+	require.NoError(t, db.Create(makeWikiRevision(kbB, 1, types.WikiEditSourceUser)).Error)
+
+	// 软删（走 DeleteRevisionsByPage，它已经是软删）。
+	require.NoError(t, repo.DeleteRevisionsByPage(ctx, kbA.ID))
+	require.NoError(t, repo.DeleteRevisionsByPage(ctx, kbB.ID))
+
+	// 未来的 cutoff 必须被拒绝 —— 那会把还在保留期内的行清掉，
+	// 与「保留期」的意思正好相反。
+	_, err := repo.PurgeSoftDeletedRevisions(ctx, kbAID, time.Now().Add(time.Hour))
+	require.Error(t, err, "未来的 cutoff 必须被拒绝")
+
+	// cutoff 取 1 小时前 → 软删于「刚刚」的行仍在保留期内。
+	purged, err := repo.PurgeSoftDeletedRevisions(ctx, kbAID, time.Now().Add(-time.Hour))
+	require.NoError(t, err)
+	assert.Zero(t, purged, "还在保留期内的行不得被物理清理")
+
+	// 把软删时间改到很久以前 → 可以清理，且只清理本 KB。
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("knowledge_base_id = ?", kbAID).
+		Update("deleted_at", time.Now().AddDate(0, 0, -200)).Error)
+
+	purged, err = repo.PurgeSoftDeletedRevisions(ctx, kbAID, time.Now().AddDate(0, 0, -90))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), purged)
+
+	// 另一个 KB 的行没被碰到。
+	var remainingB int64
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("knowledge_base_id = ?", kbBID).Count(&remainingB).Error)
+	assert.Equal(t, int64(1), remainingB, "物理清理必须限定在指定的 KB 内")
 }
 
 func TestDeleteRevisionsByPageOnlyTouchesThatPage(t *testing.T) {

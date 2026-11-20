@@ -217,17 +217,25 @@ func (r *wikiPageRepository) GetRevision(
 // cap only touches snapshots whose author is listed as prunable, the hard cap
 // applies to everything.
 //
-// Tier semantics after the soft-delete change (WikiPageRevision gained a
-// DeletedAt column):
-//   - soft cap → SOFT delete (rows stay, recoverable). This is what "soft
-//     cap" was always meant to express: the snapshot falls out of the recent
-//     window but its content is not destroyed.
-//   - hard cap → HARD delete. The hard cap is the storage backstop (200
-//     versions per page); beyond it, rows are physically removed.
+// **Both tiers are soft deletes** (WikiPageRevision carries a DeletedAt
+// column, so GORM sets it). This is a deliberate change, taken on
+// 2026-11-20: the product decision is「先软删，等一切安全再物理删」.
 //
-// The distinction matters because DeleteRevisionsByPage is now a soft delete
-// too — if the hard cap were also soft, the wiki would accumulate revision
-// rows forever and the hard cap would stop bounding storage.
+// The hard cap used to be a HARD delete — the storage backstop. That was the
+// last path in the wiki that destroyed content outright, and it made a
+// misjudgement irreversible even though every other deletion path had
+// already been converted to a recoverable soft delete. A hard cap that
+// silently destroys the oldest snapshots of a hot page is exactly the kind
+// of "the system decided to throw your data away" behaviour this project
+// exists to remove.
+//
+// The storage cost of the change is real and is handled separately:
+//
+//   - soft-deleted rows leave the visible history window immediately, so
+//     read paths and the UI are unaffected;
+//   - the rows are reclaimed by PurgeSoftDeletedRevisions, which is NOT
+//     wired to any scheduler — it must be triggered deliberately, by a
+//     human, once the operation is judged safe.
 func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiRevisionPruneRequest) error {
 	if req.PageID == "" {
 		return nil
@@ -243,15 +251,54 @@ func (r *wikiPageRepository) PruneRevisions(ctx context.Context, req types.WikiR
 		}
 	}
 	if req.HardKeepFromVersion > 0 {
-		// Hard delete: Unscoped bypasses the soft-delete filter.
+		// Hard cap — ALSO a soft delete now (see the doc comment).
+		// Soft delete: GORM sets deleted_at because the model has DeletedAt.
 		if err := db.
-			Unscoped().
 			Where("page_id = ? AND version < ?", req.PageID, req.HardKeepFromVersion).
 			Delete(&types.WikiPageRevision{}).Error; err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// PurgeSoftDeletedRevisions physically removes soft-deleted snapshots that
+// were archived before `before`.
+//
+// This is the ONLY path in the wiki that destroys content on purpose, and it
+// is deliberately **not** wired to any scheduler: the product decision is
+// 「先软删，等一切安全再物理删」, so the moment of physical deletion is a
+// human decision, not an automatic one.
+//
+// The cutoff is required — purging everything soft-deleted right now would
+// throw away exactly the rows that were archived a second ago for forensics.
+// Callers pass a cutoff far enough in the past to keep a recovery window.
+func (r *wikiPageRepository) PurgeSoftDeletedRevisions(
+	ctx context.Context, kbID string, before time.Time,
+) (int64, error) {
+	if before.IsZero() {
+		return 0, errors.New("purge cutoff must not be zero")
+	}
+	if kbID == "" {
+		return 0, errors.New("knowledge base id must not be empty")
+	}
+	// A future cutoff would purge rows that are still inside their
+	// retention window — the opposite of what the window means. Refuse
+	// it rather than trusting the caller.
+	if before.After(time.Now()) {
+		return 0, errors.New("purge cutoff must not be in the future")
+	}
+	// Scoped to one knowledge base on purpose: this is the one path that
+	// destroys content, and a caller must never be able to reach another
+	// tenant's history through it.
+	res := r.db.WithContext(ctx).
+		Unscoped().
+		Where("knowledge_base_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?", kbID, before).
+		Delete(&types.WikiPageRevision{})
+	if res.Error != nil {
+		return 0, fmt.Errorf("purge soft-deleted wiki revisions before %s: %w", before, res.Error)
+	}
+	return res.RowsAffected, nil
 }
 
 // DeleteRevisionsByPage soft-deletes a page's whole snapshot history.

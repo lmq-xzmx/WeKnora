@@ -1138,6 +1138,42 @@ func (h *WikiPageHandler) FindingsSummary(c *gin.Context) {
 	c.JSON(http.StatusOK, summary)
 }
 
+// PurgeSoftDeletedRevisions godoc
+// @Summary      Purge soft-deleted wiki snapshot history
+// @Description  Physically remove soft-deleted wiki page revisions older than the given retention window. Manual only — the wiki soft-deletes everything automatically; this is the single, deliberate path that destroys content.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path   int     true   "Knowledge base ID"
+// @Param        days   query  int     true   "Retention window in days (rows soft-deleted longer ago are purged)"
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/purge-revisions [post]
+func (h *WikiPageHandler) PurgeSoftDeletedRevisions(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	days := 90
+	if raw := c.Query("days"); raw != "" {
+		parsed, convErr := strconv.Atoi(raw)
+		if convErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "days must be an integer"})
+			return
+		}
+		days = parsed
+	}
+	purged, err := h.wikiService.PurgeSoftDeletedRevisions(c.Request.Context(), kbID, days)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"purged":  purged,
+		"message": fmt.Sprintf("Purged %d soft-deleted wiki revision(s) older than %d days", purged, days),
+	})
+}
+
 // PublishPage godoc
 // @Summary      Publish a draft wiki page
 // @Description  Release a draft page for readers (P1-5 human publication gate).

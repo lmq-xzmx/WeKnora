@@ -380,6 +380,8 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		// only allows a catch-all segment at the END of a path — so
 		// "/pages/*slug/publish" is not a legal route.
 		wiki.POST("/publish", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PublishPage)
+		// 唯一的物理删除路径 —— 手动触发，不挂定时任务（「先软删，等一切安全再物理删」）。
+		wiki.POST("/purge-revisions", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PurgeSoftDeletedRevisions)
 		wiki.POST("/publish-all", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PublishDraftPages)
 
 		// Issues

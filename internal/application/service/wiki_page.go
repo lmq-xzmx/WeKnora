@@ -274,6 +274,37 @@ func (s *wikiPageService) pruneRevisions(ctx context.Context, pageID string, cur
 	}
 }
 
+// PurgeSoftDeletedRevisions physically removes soft-deleted snapshot history
+// archived before `before`.
+//
+// The product decision (2026-11-20) is 「先软删，等一切安全再物理删」:
+// every automatic path in the wiki now soft-deletes, and the one path that
+// still destroys content is a **manual** one, so the moment of destruction is
+// a human decision.
+//
+// retentionDays is how long the recovery window is: rows soft-deleted more
+// than that ago are eligible. A non-positive value is rejected — purging
+// "everything soft-deleted so far" would throw away exactly the rows that
+// were archived a moment ago for forensics.
+func (s *wikiPageService) PurgeSoftDeletedRevisions(
+	ctx context.Context, kbID string, retentionDays int,
+) (int64, error) {
+	if retentionDays <= 0 {
+		return 0, errors.New("retention days must be positive")
+	}
+	if kbID == "" {
+		return 0, errors.New("knowledge base id must not be empty")
+	}
+	before := time.Now().AddDate(0, 0, -retentionDays)
+	purged, err := s.repo.PurgeSoftDeletedRevisions(ctx, kbID, before)
+	if err != nil {
+		return 0, err
+	}
+	logger.Infof(ctx, "wiki revisions: purged %d soft-deleted snapshot(s) older than %s",
+		purged, before.Format("2006-01-02"))
+	return purged, nil
+}
+
 // ErrWikiRevertToCurrentVersion is returned when a revert targets the version
 // the page is already on — a client-side mistake (usually a stale history
 // list), not a server fault, so handlers map it to 400.

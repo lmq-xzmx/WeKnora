@@ -2,6 +2,7 @@ package interfaces
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -21,6 +22,11 @@ type WikiPageService interface {
 	// writes (e.g. refreshing source_refs after a same-content re-ingest) are
 	// persisted without bumping the version.
 	UpdatePage(ctx context.Context, page *types.WikiPage) (*types.WikiPage, error)
+
+	// PurgeSoftDeletedRevisions physically removes soft-deleted snapshot
+	// history of one knowledge base, older than the given retention window.
+	// Manual-only: the product decision is 「先软删，等一切安全再物理删」.
+	PurgeSoftDeletedRevisions(ctx context.Context, kbID string, retentionDays int) (int64, error)
 
 	// PublishPage publishes a draft page (P1-5 human publication gate).
 	// Idempotent: publishing an already-published page is a no-op.
@@ -477,6 +483,13 @@ type WikiPageRepository interface {
 
 	// GetRevision returns one snapshot with content.
 	GetRevision(ctx context.Context, kbID string, pageID string, version int) (*types.WikiPageRevision, error)
+
+	// PurgeSoftDeletedRevisions physically removes soft-deleted snapshots
+	// archived before the given cutoff. It is the only path in the wiki
+	// that destroys content on purpose, and it is deliberately NOT wired
+	// to any scheduler — the cutoff is required so a human decides when
+	// the recovery window closes.
+	PurgeSoftDeletedRevisions(ctx context.Context, kbID string, before time.Time) (int64, error)
 
 	// PruneRevisions bounds per-page history storage using the two-tier
 	// retention described by the request.

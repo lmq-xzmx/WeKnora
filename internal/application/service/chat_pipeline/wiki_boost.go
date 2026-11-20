@@ -20,6 +20,18 @@ const wikiBoostFactor = 1.3
 //
 // This plugin runs in the CHUNK_RERANK phase, after initial retrieval and reranking.
 // It identifies chunks with ChunkType == "wiki_page" and multiplies their score.
+//
+// ⚠️ **当前不生效（2026-11-20 产品定位结论）**：Wiki 页**不在检索召回面里**
+// —— 唯一创建 `chunk_type='wiki_page'` 的函数 `syncToChunk` 已于 2026-04-08
+// （commit ec8a5fc3）随重构删除，本插件的 `hasWikiChunk` 判定恒为 false，
+// 于是每次都早退。
+//
+// 产品定位已定为「**Wiki 服务『浏览 + Agent』**」（不走提问/召回路线），
+// 因此这个 1.3× 加权**当前没有作用对象**。代码保留而不是删除，理由：
+// 若将来要把 wiki 页接回检索管线（等价于重新实现 syncToChunk），这里是
+// 现成的落点；删掉反而要在重新做时再写一遍。
+//
+// 详见 docs/self-governance/自维护改造评估.md §二·补五 N7 与 §7.6·补 D1。
 type PluginWikiBoost struct {
 	kbService interfaces.KnowledgeBaseService
 }

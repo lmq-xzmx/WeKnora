@@ -112,8 +112,12 @@ func TestDeletePageArchivesRevisionsInsteadOfDestroyingThem(t *testing.T) {
 	require.Equal(t, int64(0), visible, "软删的 revision 不应出现在默认查询里")
 }
 
-// TestDeletePageRevisionSoftDeleteKeepsStorageBounded 确认软删没有把存储变成
-// 无界：硬上限仍然物理删除。
+// TestDeletePageRevisionSoftDeleteKeepsStorageBounded 确认两层保留策略：
+// 硬上限把快照**软删**（离开可见历史），物理回收只能走**手动**路径。
+//
+// 2026-11-20 的产品决定：「先软删，等一切安全再物理删」—— 于是硬上限
+// （原 200 版/页）也改成了软删，wiki 里唯一保留的物理删除路径是
+// PurgeSoftDeletedRevisions（手动触发、不挂定时任务）。
 func TestDeletePageRevisionSoftDeleteKeepsStorageBounded(t *testing.T) {
 	repo, db := newAutoFixGuardRepo(t)
 	svc := NewWikiPageService(repo, nil, nil, nil, nil)
@@ -126,7 +130,7 @@ func TestDeletePageRevisionSoftDeleteKeepsStorageBounded(t *testing.T) {
 	seedPageWithRevision(t, repo, db, kbID, slug, pageID, "内容")
 	require.NoError(t, svc.DeletePage(ctx, kbID, slug))
 
-	// 硬上限 prune：硬删（Unscoped）。
+	// 硬上限 prune：软删（不再物理删）。
 	require.NoError(t, repo.PruneRevisions(ctx, types.WikiRevisionPruneRequest{
 		PageID:              pageID,
 		HardKeepFromVersion: 1, // version < 1 → 没有行被删
@@ -136,14 +140,35 @@ func TestDeletePageRevisionSoftDeleteKeepsStorageBounded(t *testing.T) {
 		Where("page_id = ?", pageID).Count(&after).Error)
 	require.Equal(t, int64(1), after, "硬上限未触发时行仍在")
 
-	// 硬上限设成 version < 2 → 硬删这一行。
+	// 硬上限设成 version < 2 → 这一行被**软删**：行还在磁盘上，
+	// 但已离开可见历史（deleted_at 置位）。
 	require.NoError(t, repo.PruneRevisions(ctx, types.WikiRevisionPruneRequest{
 		PageID:              pageID,
 		HardKeepFromVersion: 2,
 	}))
 	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
 		Where("page_id = ?", pageID).Count(&after).Error)
-	require.Equal(t, int64(0), after, "硬上限必须物理删除，否则存储无界")
+	require.Equal(t, int64(1), after, "硬上限不得物理删除快照（先软删）")
+
+	var softDeleted int64
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("page_id = ? AND deleted_at IS NOT NULL", pageID).Count(&softDeleted).Error)
+	require.Equal(t, int64(1), softDeleted, "硬上限之后这一行应当是软删状态")
+
+	// 物理回收只能走手动路径，且必须给出明确的 cutoff。
+	// 先用「昨天的 cutoff」试一次：刚刚软删的行还在保留期内，不该被回收。
+	purged, err := repo.PurgeSoftDeletedRevisions(ctx, kbID, time.Now().AddDate(0, 0, -1))
+	require.NoError(t, err)
+	require.Equal(t, int64(0), purged, "保留期内的软删行不得被回收")
+
+	// cutoff 放到现在 → 这一行才回收。
+	purged, err = repo.PurgeSoftDeletedRevisions(ctx, kbID, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), purged, "保留期外的软删行由手动路径回收")
+
+	require.NoError(t, db.Unscoped().Model(&types.WikiPageRevision{}).
+		Where("page_id = ?", pageID).Count(&after).Error)
+	require.Equal(t, int64(0), after, "手动清理之后行才真正消失")
 }
 
 // TestDeleteKnowledgeBaseRevisionsIsHardDelete 确认「删整个知识库」仍然真的
