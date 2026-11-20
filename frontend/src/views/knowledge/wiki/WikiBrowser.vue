@@ -493,6 +493,19 @@
                       <span class="wiki-badge wiki-badge--ver">
                         {{ $t('knowledgeEditor.wikiBrowser.version', { ver: selectedPage.version }) }}
                       </span>
+                      <!-- 信任标记（P2-1/P2-3）：过期 / 有争议。 -->
+                      <t-tooltip v-if="selectedPage.stale_at" :content="trustText.staleHint">
+                        <span class="wiki-badge wiki-badge--stale">
+                          <t-icon name="time" />
+                          {{ trustText.stale }}
+                        </span>
+                      </t-tooltip>
+                      <t-tooltip v-if="selectedPage.contested" :content="trustText.contestedHint">
+                        <span class="wiki-badge wiki-badge--contested">
+                          <t-icon name="error-circle" />
+                          {{ trustText.contested }}
+                        </span>
+                      </t-tooltip>
                       <t-tooltip v-if="editSourceVisible(selectedPage.last_edit_source)"
                         :content="editSourceLabel(selectedPage.last_edit_source)">
                         <span class="wiki-badge wiki-badge--source">
@@ -508,6 +521,15 @@
                       </span>
                     </div>
                     <p v-if="!editingPage && selectedPage.summary" class="wiki-reader-lead">{{ selectedPage.summary }}</p>
+                    <div v-if="!editingPage && (selectedPage.stale_at || selectedPage.contested)"
+                      class="wiki-reader-trust-note">
+                      <p v-if="selectedPage.stale_at" class="wiki-reader-trust-line">
+                        <t-icon name="time" /> {{ trustText.staleBanner }}
+                      </p>
+                      <p v-if="selectedPage.contested" class="wiki-reader-trust-line">
+                        <t-icon name="error-circle" /> {{ trustText.contestedBanner }}
+                      </p>
+                    </div>
                     <t-textarea v-if="editingPage" v-model="editForm.summary"
                       class="wiki-edit-field wiki-edit-field--summary" :autosize="{ minRows: 2, maxRows: 4 }"
                       :placeholder="$t('knowledgeEditor.wikiBrowser.editSummaryPlaceholder')" />
@@ -864,6 +886,18 @@ const props = defineProps<{
   // org-share editor）。父组件没传时按 false 兜底，避免漏 gate。
   canEdit?: boolean
 }>()
+
+// 信任标记文案（P2-1/P2-3）。
+// 放在组件本地而不是全局 i18n：另一个会话正在改五个语言包，同文件并发改动
+// 会互相踩；后续统一迁回 i18n。
+const trustText = {
+  stale: '可能已过期',
+  contested: '有争议',
+  staleHint: '这页的源文档已更新，但页面还没有重新生成 —— 内容可能与源文档不一致。',
+  contestedHint: '这页有尚未裁决的分歧记录 —— 引用时请说明这一点。',
+  staleBanner: '这页的源文档已经更新过，页面尚未重新生成，内容可能已经落后于源文档。',
+  contestedBanner: '这页存在尚未裁决的分歧（不同说法互相冲突），请谨慎引用。',
+}
 
 const emit = defineEmits<{
   (e: 'open-source-doc', knowledgeId: string): void
@@ -5538,6 +5572,31 @@ onUnmounted(() => {
 
 .wiki-badge--source {
   cursor: default;
+}
+
+.wiki-badge--stale {
+  color: var(--td-warning-color);
+  background: var(--td-warning-color-1);
+}
+
+.wiki-badge--contested {
+  color: var(--td-error-color);
+  background: var(--td-error-color-1);
+}
+
+.wiki-reader-trust-note {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid var(--td-warning-color);
+  background: var(--td-bg-color-secondary);
+  border-radius: var(--td-radius-small);
+}
+
+.wiki-reader-trust-line {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--td-text-color-secondary);
 }
 
 .wiki-badge--alias {

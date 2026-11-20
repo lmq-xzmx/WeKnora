@@ -167,6 +167,12 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	normalizeWikiHierarchy(existing)
 
 	if contentChanged {
+		// A page whose content was just rebuilt matches its sources again,
+		// so the "may be out of date" mark must go with the old content —
+		// otherwise regenerating a page would leave a false alarm behind.
+		existing.StaleAt = nil
+		existing.StaleReason = ""
+
 		// The new version is authored by whoever is driving this write.
 		existing.LastEditSource = types.WikiEditSourceFromContext(ctx)
 		existing.LastEditorID, _ = types.UserIDFromContext(ctx)
@@ -185,6 +191,17 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 		// the version so downstream consumers can rely on it.
 		if err := s.repo.UpdateMeta(ctx, existing); err != nil {
 			return nil, fmt.Errorf("update wiki page meta: %w", err)
+		}
+		// The body was rewritten with the same text — the caller re-derived
+		// it from the sources and got the same answer. That is still a
+		// refresh: the page matches its sources as of now, so the stale
+		// mark goes. (UpdateMeta above does not carry the stale columns.)
+		if existing.StaleAt != nil || existing.StaleReason != "" {
+			if err := s.repo.ClearStale(ctx, existing.KnowledgeBaseID, existing.Slug); err != nil {
+				logger.Warnf(ctx, "wiki page %s: failed to clear stale mark: %v", existing.Slug, err)
+			}
+			existing.StaleAt = nil
+			existing.StaleReason = ""
 		}
 	}
 
@@ -379,6 +396,7 @@ func (s *wikiPageService) GetPageBySlug(ctx context.Context, kbID string, slug s
 		return nil, err
 	}
 	stripWikiPageInlineChunkCitations(page)
+	s.annotatePagesContested(ctx, kbID, []*types.WikiPage{page})
 	return page, nil
 }
 
@@ -402,6 +420,7 @@ func (s *wikiPageService) ListPages(ctx context.Context, req *types.WikiPageList
 		stripWikiPageInlineChunkCitations(page)
 		normalizeWikiHierarchy(page)
 	}
+	s.annotatePagesContested(ctx, req.KnowledgeBaseID, pages)
 
 	pageSize := req.PageSize
 	if pageSize < 1 {
@@ -605,6 +624,29 @@ func (s *wikiPageService) GetIndexView(
 			Items:      entries,
 			NextCursor: next,
 		})
+	}
+
+	// Trust flags for the whole window with ONE ledger query: the browse
+	// surface shows "may be out of date" and "under dispute" next to the
+	// page, so a reader knows how much weight the text deserves.
+	allSlugs := make([]string, 0, len(groups)*limit)
+	for _, g := range groups {
+		for _, it := range g.Items {
+			allSlugs = append(allSlugs, it.Slug)
+		}
+	}
+	contested, err := s.annotateContested(ctx, kbID, allSlugs)
+	if err != nil {
+		// Best-effort: a missing badge must not break the directory.
+		logger.Warnf(ctx, "wiki index: failed to read conflict ledger: %v", err)
+		contested = map[string]bool{}
+	}
+	for gi := range groups {
+		for ii := range groups[gi].Items {
+			it := &groups[gi].Items[ii]
+			it.Stale = it.StaleAt != nil
+			it.Contested = contested[it.Slug]
+		}
 	}
 
 	// The intro used to be stored on indexPage.Summary while
@@ -1162,7 +1204,14 @@ func (s *wikiPageService) CountByType(ctx context.Context, kbID string) (map[str
 
 // SearchPages performs full-text search over wiki pages
 func (s *wikiPageService) SearchPages(ctx context.Context, kbID string, query string, limit int) ([]*types.WikiPage, error) {
-	return s.repo.Search(ctx, kbID, query, limit)
+	pages, err := s.repo.Search(ctx, kbID, query, limit)
+	if err != nil {
+		return nil, err
+	}
+	// The Agent's wiki_search quotes these pages, so it must be able to see
+	// which of them are under dispute.
+	s.annotatePagesContested(ctx, kbID, pages)
+	return pages, nil
 }
 
 // --- Internal helpers ---
@@ -1496,14 +1545,81 @@ func removeString(slice []string, s string) types.StringArray {
 }
 
 // CreateIssue logs a new issue for a wiki page
+// CreateIssue records a conflict about a wiki page.
+//
+// Two behaviours make the register usable as a register rather than a log:
+//
+//  1. The page reference is filled in when the caller only knows the slug.
+//     The join key (knowledge_base_id + page_id) is what lets the conflict
+//     register and the lint ledger be reconciled (P2-2); without it the two
+//     ledgers can only be matched by slug, which breaks as soon as a page
+//     is renamed.
+//
+//  2. A conflict that is already open on the same page with the same type
+//     is refreshed instead of duplicated. The agent's flag tool can run
+//     many times over the same page; the register should show one
+//     disagreement, not forty sightings of it.
 func (s *wikiPageService) CreateIssue(ctx context.Context, issue *types.WikiPageIssue) (*types.WikiPageIssue, error) {
 	if issue.ID == "" {
 		issue.ID = uuid.New().String()
 	}
+	if issue.PageID == "" && issue.Slug != "" && issue.KnowledgeBaseID != "" {
+		page, err := s.repo.GetBySlug(ctx, issue.KnowledgeBaseID, issue.Slug)
+		if err == nil && page != nil {
+			issue.PageID = page.ID
+		}
+	}
+	if issue.Status == "" {
+		issue.Status = "pending"
+	}
+
+	existing, err := s.repo.FindPendingIssue(
+		ctx, issue.KnowledgeBaseID, issue.Slug, issue.IssueType,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("find pending wiki issue: %w", err)
+	}
+	if existing != nil {
+		// Same conflict, still open: refresh it instead of stacking rows.
+		existing.Description = issue.Description
+		if issue.AuthorityPriority != 0 {
+			existing.AuthorityPriority = issue.AuthorityPriority
+		}
+		if issue.AuthorityNote != "" {
+			existing.AuthorityNote = issue.AuthorityNote
+		}
+		if issue.PageID != "" {
+			existing.PageID = issue.PageID
+		}
+		note := existing.AuthorityNote
+		priority := existing.AuthorityPriority
+		status := existing.Status
+		if err := s.repo.UpdateIssueAdjudication(
+			ctx, issue.KnowledgeBaseID, existing.ID, &status, &priority, &note,
+		); err != nil {
+			return nil, fmt.Errorf("refresh wiki page issue: %w", err)
+		}
+		existing.AuthorityPriority = priority
+		existing.AuthorityNote = note
+		return existing, nil
+	}
+
 	if err := s.repo.CreateIssue(ctx, issue); err != nil {
 		return nil, fmt.Errorf("create wiki page issue: %w", err)
 	}
 	return issue, nil
+}
+
+// AdjudicateIssue records the resolution of a conflict: its status, its
+// priority, and the rationale for preferring one side.
+//
+// Every argument is optional — a caller may only close an issue, only rank
+// it, or only record why one side won.
+func (s *wikiPageService) AdjudicateIssue(
+	ctx context.Context, kbID string, issueID string,
+	status *string, priority *int, note *string,
+) error {
+	return s.repo.UpdateIssueAdjudication(ctx, kbID, issueID, status, priority, note)
 }
 
 // ListIssues retrieves issues for a knowledge base

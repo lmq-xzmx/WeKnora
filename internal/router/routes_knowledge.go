@@ -384,6 +384,10 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		wiki.POST("/purge-revisions", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PurgeSoftDeletedRevisions)
 		wiki.POST("/publish-all", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PublishDraftPages)
 
+		// 过期标记（P2-1）：源文档变了但页面没跟着重生成的页面。
+		wikiRead.GET("/stale", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListStalePages)
+		wiki.POST("/stale", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.MarkPageStale)
+
 		// Issues
 		wikiRead.GET("/issues", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListIssues)
 		wiki.PUT("/issues/:issue_id/status", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.UpdateIssueStatus)

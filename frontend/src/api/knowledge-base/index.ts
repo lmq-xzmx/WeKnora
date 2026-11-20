@@ -780,3 +780,55 @@ export function publishWikiPage(kbId: string, slug: string) {
 export function publishAllWikiDraftPages(kbId: string) {
   return post(`/api/v1/knowledgebase/${kbId}/wiki/publish-all`);
 }
+
+// ---------------------------------------------------------------------------
+// Trust marks (P2-1 / P2-2 / P2-3)
+// ---------------------------------------------------------------------------
+
+export interface WikiStalePage {
+  slug: string;
+  title: string;
+  page_type: string;
+  status: string;
+  stale?: boolean;
+  contested?: boolean;
+}
+
+/**
+ * Pages whose source document changed but which were not regenerated.
+ *
+ * A stale page is still readable — it is simply not guaranteed to match
+ * its source any more, so the browse surface labels it.
+ */
+export function listStaleWikiPages(kbId: string, limit?: number) {
+  const qs = limit ? `?limit=${limit}` : '';
+  return get(
+    `/api/v1/knowledgebase/${kbId}/wiki/stale${qs}`,
+  ) as Promise<WikiStalePage[]>;
+}
+
+/** Mark a page as possibly out of date, or clear the mark. */
+export function setWikiPageStale(kbId: string, slug: string, stale: boolean) {
+  return post(`/api/v1/knowledgebase/${kbId}/wiki/stale`, { slug, stale });
+}
+
+/**
+ * Close a conflict and record why one side won.
+ *
+ * `authority_priority` ranks the conflict (higher is adjudicated first);
+ * `authority_note` records the rationale.
+ */
+export function adjudicateWikiIssue(
+  kbId: string,
+  issueId: string,
+  payload: {
+    status: 'pending' | 'ignored' | 'resolved';
+    authority_priority?: number;
+    authority_note?: string;
+  },
+) {
+  return put(
+    `/api/v1/knowledgebase/${kbId}/wiki/issues/${issueId}/status`,
+    payload,
+  );
+}

@@ -960,6 +960,10 @@ func (h *WikiPageHandler) UpdateIssueStatus(c *gin.Context) {
 
 	var req struct {
 		Status string `json:"status" binding:"required"`
+		// Optional adjudication fields: the priority of this conflict and
+		// why one side is considered authoritative. Absent = leave as is.
+		AuthorityPriority *int    `json:"authority_priority"`
+		AuthorityNote     *string `json:"authority_note"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body: " + err.Error()})
@@ -972,7 +976,10 @@ func (h *WikiPageHandler) UpdateIssueStatus(c *gin.Context) {
 		return
 	}
 
-	if err := h.wikiService.UpdateIssueStatus(c.Request.Context(), kbID, issueID, req.Status); err != nil {
+	if err := h.wikiService.AdjudicateIssue(
+		c.Request.Context(), kbID, issueID,
+		&req.Status, req.AuthorityPriority, req.AuthorityNote,
+	); err != nil {
 		if stderrors.Is(err, repository.ErrWikiIssueNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Issue not found"})
 			return
@@ -982,6 +989,77 @@ func (h *WikiPageHandler) UpdateIssueStatus(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Issue status updated successfully"})
+}
+
+// ListStalePages godoc
+// @Summary      List wiki pages marked as possibly out of date
+// @Description  Lists the pages whose sources changed but which were not regenerated
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id path   string  true  "Knowledge base ID"
+// @Param        limit query  int     false "Max rows (default 50, max 500)"
+// @Success      200  {array}  types.WikiPageLite
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/stale [get]
+func (h *WikiPageHandler) ListStalePages(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	limit := 50
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil {
+			limit = parsed
+		}
+	}
+
+	pages, err := h.wikiService.ListStalePages(c.Request.Context(), kbID, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if pages == nil {
+		// An empty list, not null — the frontend renders this directly.
+		pages = []*types.WikiPageLite{}
+	}
+	c.JSON(http.StatusOK, pages)
+}
+
+// MarkPageStale godoc
+// @Summary      Mark or unmark a wiki page as possibly out of date
+// @Description  Human override of the stale mark (reason: manual)
+// @Tags         Wiki
+// @Accept       json
+// @Produce      json
+// @Param        kb_id path   string  true  "Knowledge base ID"
+// @Param        slug  body   string  true  "Page slug"
+// @Param        stale body   bool    true  "true to mark stale, false to clear"
+// @Success      200  {object}  map[string]string
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/stale [post]
+func (h *WikiPageHandler) MarkPageStale(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	var req struct {
+		Slug  string `json:"slug" binding:"required"`
+		Stale bool   `json:"stale"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request body: " + err.Error()})
+		return
+	}
+
+	if err := h.wikiService.MarkPageStale(c.Request.Context(), kbID, req.Slug, req.Stale); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Stale mark updated"})
 }
 
 // SearchPages godoc

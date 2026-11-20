@@ -51,6 +51,13 @@ func formatGroundingGuidance(names []string) string {
 			"Directory entries are routing hints, not retrieved evidence; do not exhaust unrelated " +
 			"bases. Choose an available search or reader appropriate to the scope.\n")
 	}
+	if slices.Contains(names, tools.ToolWikiSearch) || slices.Contains(names, tools.ToolWikiReadPage) {
+		b.WriteString("- Wiki pages can carry a <trust> marker. \"stale\" means the page's source " +
+			"document changed and the page was not regenerated; \"contested\" means an unresolved " +
+			"conflict is on record for the page. Such pages are still readable, but do not present " +
+			"them as settled fact: say what is uncertain, and prefer a page without such a marker " +
+			"when both cover the same claim.\n")
+	}
 	if slices.Contains(names, tools.ToolWebSearch) {
 		b.WriteString("- web_search is available: use it when relevant local evidence is missing, " +
 			"insufficient, or needs external/current verification. Prefer authoritative sources and " +

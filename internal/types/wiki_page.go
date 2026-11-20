@@ -262,6 +262,21 @@ type WikiPage struct {
 	// When the version is superseded this value travels into the revision
 	// snapshot, so each historical version keeps its own author kind.
 	LastEditSource string `json:"last_edit_source,omitempty" gorm:"type:varchar(16);default:''"`
+	// StaleAt marks the page as possibly out of date with its sources:
+	// the source document changed but this page was not regenerated.
+	//
+	// Deliberately NOT a status value: draft / published / archived describe
+	// the page LIFECYCLE (is it live), while stale describes its
+	// TRUSTWORTHINESS (is it still true). The two are orthogonal — a page
+	// can be published AND stale — so folding stale into Status would let
+	// one dimension overwrite the other.
+	StaleAt *time.Time `json:"stale_at,omitempty" gorm:"column:stale_at"`
+	// StaleReason explains the mark: source_updated / manual / lint.
+	StaleReason string `json:"stale_reason,omitempty" gorm:"type:varchar(100);default:''"`
+	// Contested is true when the page carries at least one unresolved
+	// conflict. It is derived from the issue ledger at read time, never
+	// stored: a conflict that was resolved leaves the page uncontested.
+	Contested bool `json:"contested,omitempty" gorm:"-"`
 	// LastEditorID is the user id of the caller that produced the current
 	// version (empty for background pipeline writes).
 	LastEditorID string `json:"last_editor_id,omitempty" gorm:"type:varchar(64);default:''"`
@@ -766,18 +781,27 @@ type WikiStats struct {
 // WikiPageIssue represents an issue flagged on a specific wiki page.
 // These issues are typically identified by agents or linters and stored for review.
 type WikiPageIssue struct {
-	ID                    string         `json:"id" gorm:"type:varchar(36);primaryKey"`
-	TenantID              uint64         `json:"tenant_id" gorm:"index"`
-	KnowledgeBaseID       string         `json:"knowledge_base_id" gorm:"type:varchar(36);index"`
-	Slug                  string         `json:"slug" gorm:"type:varchar(255);index"`
-	IssueType             string         `json:"issue_type" gorm:"type:varchar(50)"`
-	Description           string         `json:"description" gorm:"type:text"`
-	SuspectedKnowledgeIDs StringArray    `json:"suspected_knowledge_ids" gorm:"type:json"`
-	Status                string         `json:"status" gorm:"type:varchar(20);default:'pending';index"`
-	ReportedBy            string         `json:"reported_by" gorm:"type:varchar(100)"`
-	CreatedAt             time.Time      `json:"created_at"`
-	UpdatedAt             time.Time      `json:"updated_at"`
-	DeletedAt             gorm.DeletedAt `json:"deleted_at" gorm:"index"`
+	ID                    string      `json:"id" gorm:"type:varchar(36);primaryKey"`
+	TenantID              uint64      `json:"tenant_id" gorm:"index"`
+	KnowledgeBaseID       string      `json:"knowledge_base_id" gorm:"type:varchar(36);index"`
+	Slug                  string      `json:"slug" gorm:"type:varchar(255);index"`
+	IssueType             string      `json:"issue_type" gorm:"type:varchar(50)"`
+	Description           string      `json:"description" gorm:"type:text"`
+	SuspectedKnowledgeIDs StringArray `json:"suspected_knowledge_ids" gorm:"type:json"`
+	Status                string      `json:"status" gorm:"type:varchar(20);default:'pending';index"`
+	// PageID is the page this issue is about. It is the join key with
+	// wiki_lint_findings (knowledge_base_id + page_id) — without it the
+	// two ledgers cannot be reconciled.
+	PageID string `json:"page_id" gorm:"type:varchar(36);default:'';index"`
+	// AuthorityPriority ranks conflicting issues on one page: higher wins
+	// when several are pending. 0 = unranked.
+	AuthorityPriority int `json:"authority_priority" gorm:"default:0"`
+	// AuthorityNote records the adjudication rationale.
+	AuthorityNote string         `json:"authority_note,omitempty" gorm:"type:text"`
+	ReportedBy    string         `json:"reported_by" gorm:"type:varchar(100)"`
+	CreatedAt     time.Time      `json:"created_at"`
+	UpdatedAt     time.Time      `json:"updated_at"`
+	DeletedAt     gorm.DeletedAt `json:"deleted_at" gorm:"index"`
 }
 
 // TableName specifies the database table name
@@ -790,9 +814,15 @@ func (WikiPageIssue) TableName() string {
 // carried — the backend projects SELECT slug, title, summary so a 40k-
 // page KB does not pay for TEXT content transport on every index open.
 type WikiIndexEntry struct {
-	Slug         string      `json:"slug"`
-	Title        string      `json:"title"`
-	Summary      string      `json:"summary"`
+	Slug    string `json:"slug"`
+	Title   string `json:"title"`
+	Summary string `json:"summary"`
+	// Stale — the page may no longer match its sources.
+	Stale bool `json:"stale,omitempty"`
+	// StaleAt is when the page was marked stale (nil when fresh).
+	StaleAt *time.Time `json:"stale_at,omitempty"`
+	// Contested — the page carries at least one unresolved conflict.
+	Contested    bool        `json:"contested,omitempty"`
 	ParentSlug   string      `json:"parent_slug,omitempty"`
 	CategoryPath StringArray `json:"category_path,omitempty"`
 	WikiPath     string      `json:"wiki_path,omitempty"`
@@ -845,6 +875,12 @@ type WikiPageLite struct {
 	Status   string      `json:"status"`
 	Aliases  StringArray `json:"aliases,omitempty"`
 	OutLinks StringArray `json:"out_links,omitempty"`
+	// Stale — the page may no longer match its sources.
+	Stale bool `json:"stale,omitempty"`
+	// StaleAt is when the page was marked stale (nil when fresh).
+	StaleAt *time.Time `json:"stale_at,omitempty"`
+	// Contested — the page carries at least one unresolved conflict.
+	Contested bool `json:"contested,omitempty"`
 }
 
 // ParseWikiSourceRef splits a source_refs entry into its durable knowledge ID

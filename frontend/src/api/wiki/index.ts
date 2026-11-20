@@ -34,6 +34,11 @@ export interface WikiPage {
   // 'revert'. Empty/missing on legacy rows (treat as 'pipeline').
   last_edit_source?: string;
   last_editor_id?: string;
+  // Trust marks (P2-1/P2-3): the page may no longer match its sources.
+  stale_at?: string;
+  stale_reason?: string;
+  // The page carries at least one unresolved conflict.
+  contested?: boolean;
   created_at: string;
   updated_at: string;
 }

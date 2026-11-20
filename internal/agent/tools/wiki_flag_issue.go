@@ -51,6 +51,14 @@ This will log an issue for human review or automated maintenance.`,
       "type": "array",
       "items": { "type": "string" },
       "description": "Optional list of short dN document IDs from the <sources> block that you suspect are causing the pollution or error."
+    },
+    "authority_priority": {
+      "type": "integer",
+      "description": "Optional adjudication priority for this conflict. Higher numbers are adjudicated first (0 = unranked). Use it when the evidence clearly shows which side is wrong."
+    },
+    "authority_note": {
+      "type": "string",
+      "description": "Optional note recording which side is authoritative and why (e.g. which document supersedes the other)."
     }
   },
   "required": ["slug", "issue_type", "description"]
@@ -78,6 +86,8 @@ func (t *wikiFlagIssueTool) Execute(ctx context.Context, args json.RawMessage) (
 		IssueType             string   `json:"issue_type"`
 		Description           string   `json:"description"`
 		SuspectedKnowledgeIDs []string `json:"suspected_knowledge_ids"`
+		AuthorityPriority     *int     `json:"authority_priority"`
+		AuthorityNote         *string  `json:"authority_note"`
 	}
 	if err := json.Unmarshal(args, &params); err != nil {
 		return &types.ToolResult{Success: false, Error: "Invalid parameters: " + err.Error()}, nil
@@ -116,8 +126,18 @@ func (t *wikiFlagIssueTool) Execute(ctx context.Context, args json.RawMessage) (
 		IssueType:             params.IssueType,
 		Description:           params.Description,
 		SuspectedKnowledgeIDs: suspectedKnowledgeIDs,
-		ReportedBy:            "wiki-researcher-agent",
-		Status:                "pending",
+		// The page reference is the join key between the conflict register
+		// and the lint ledger — without it the two can only be matched by
+		// slug, which breaks on rename.
+		PageID:     page.ID,
+		ReportedBy: "wiki-researcher-agent",
+		Status:     "pending",
+	}
+	if params.AuthorityPriority != nil {
+		issue.AuthorityPriority = *params.AuthorityPriority
+	}
+	if params.AuthorityNote != nil {
+		issue.AuthorityNote = *params.AuthorityNote
 	}
 
 	_, err = t.wikiService.CreateIssue(ctx, issue)

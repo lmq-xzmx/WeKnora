@@ -330,6 +330,42 @@ type pendingWikiPage struct {
 	inLinks  []string
 	sources  []string
 	body     string
+	// trust is the rendered trust state of the page ("", "stale (...)",
+	// "contested (...)"). Empty means nothing worth flagging.
+	trust string
+}
+
+// wikiTrustNote renders the trust state of a page for the agent.
+//
+// Why the agent needs this (P2-1): the wiki is now a source the agent
+// quotes from, so the agent must be able to tell a page that is still
+// authoritative from one whose source document has changed underneath it
+// (stale) or that carries an unresolved disagreement (contested). The
+// note says so explicitly instead of leaving the model to infer it from
+// prose — a page that reads well can still be wrong.
+//
+// Empty string means "nothing to flag": the common case stays token-cheap.
+func wikiTrustNote(page *types.WikiPage, contested bool) string {
+	if page == nil {
+		return ""
+	}
+	var notes []string
+	if page.StaleAt != nil {
+		reason := page.StaleReason
+		if reason == "" {
+			reason = "unknown"
+		}
+		notes = append(notes, fmt.Sprintf(
+			"stale (%s, marked %s)", reason, page.StaleAt.Format("2006-01-02"),
+		))
+	}
+	if contested {
+		notes = append(notes, "contested (an unresolved conflict is on record)")
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "<trust>" + strings.Join(notes, "; ") + "</trust>\n"
 }
 
 func (p pendingWikiPage) render(body string) string {
@@ -339,7 +375,7 @@ func (p pendingWikiPage) render(body string) string {
 <link>[[%s|%s]]</link>
 <type>%s</type>
 <aliases>%s</aliases>
-</metadata>
+%s</metadata>
 <relationships>
 <links_to>%s</links_to>
 <linked_from>%s</linked_from>
@@ -357,6 +393,7 @@ func (p pendingWikiPage) render(body string) string {
 		p.kbID,
 		p.page.Slug, p.page.Title, p.page.PageType,
 		strings.Join(p.page.Aliases, ", "),
+		p.trust,
 		strings.Join(p.outLinks, ", "),
 		strings.Join(p.inLinks, ", "),
 		strings.Join(p.sources, "\n"),
@@ -699,6 +736,14 @@ func (t *wikiReadPageTool) Execute(ctx context.Context, args json.RawMessage) (*
 		return &types.ToolResult{Success: false, Error: strings.Join(errs, "; ")}, nil
 	}
 
+	// Trust state: flag the pages whose source changed (stale) or that
+	// carry an unresolved conflict (contested) so the model can weigh
+	// them instead of quoting them as settled fact.
+	for i := range pending {
+		p := &pending[i]
+		p.trust = wikiTrustNote(p.page, p.page.Contested)
+	}
+
 	finalOutput, truncatedSlugs, omittedSlugs := renderWikiPagesWithinBudget(pending, OutputBudget(ctx))
 	if len(omittedSlugs) > 0 {
 		finalOutput += fmt.Sprintf(
@@ -947,6 +992,7 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "<search_results count=\"%d\" query=\"%s\">\n", len(allHits), query)
+
 		for _, h := range allHits {
 			p := h.page
 			key := seenLinkKey(h.kbID, p.Slug)
@@ -970,9 +1016,10 @@ func (t *wikiSearchTool) Execute(ctx context.Context, args json.RawMessage) (*ty
 			if seen {
 				summary = "(summary omitted, already seen in previous search)"
 			}
+			trust := wikiTrustNote(p, p.Contested)
 			fmt.Fprintf(&sb,
-				"<page>\n<knowledge_base_id>%s</knowledge_base_id>\n<link>[[%s|%s]]</link>\n<type>%s</type>%s\n<summary>%s</summary>%s\n</page>\n",
-				h.kbID, p.Slug, p.Title, p.PageType, aliasesTag, summary, snippetTag,
+				"<page>\n<knowledge_base_id>%s</knowledge_base_id>\n<link>[[%s|%s]]</link>\n<type>%s</type>%s\n%s<summary>%s</summary>%s\n</page>\n",
+				h.kbID, p.Slug, p.Title, p.PageType, aliasesTag, trust, summary, snippetTag,
 			)
 		}
 		sb.WriteString("</search_results>")

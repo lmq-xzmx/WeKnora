@@ -34,7 +34,11 @@ func NewWikiPageRepository(db *gorm.DB) interfaces.WikiPageRepository {
 }
 
 func (r *wikiPageRepository) wikiCategoryRankOrder() string {
-	return "CASE WHEN COALESCE(jsonb_array_length(category_path), 0) > 0 THEN 0 ELSE 1 END ASC"
+	// jsonb_array_length raises on a scalar (a page whose category_path was
+	// written as jsonb null), so COALESCE is not enough — the type has to be
+	// checked first. One such page used to break the whole index query.
+	return "CASE WHEN jsonb_typeof(category_path) = 'array' " +
+		"AND jsonb_array_length(category_path) > 0 THEN 0 ELSE 1 END ASC"
 }
 
 // wikiPageListSortColumn maps a caller-supplied sort_by to a quoted identifier.
@@ -148,8 +152,13 @@ func updateWikiPageRow(db *gorm.DB, page *types.WikiPage) error {
 			"sort_order":       page.SortOrder,
 			"last_edit_source": page.LastEditSource,
 			"last_editor_id":   page.LastEditorID,
-			"version":          page.Version,
-			"updated_at":       page.UpdatedAt,
+			// The stale mark is cleared by whoever regenerates the page:
+			// a page whose content was just rebuilt from its sources is
+			// fresh by definition.
+			"stale_at":     page.StaleAt,
+			"stale_reason": page.StaleReason,
+			"version":      page.Version,
+			"updated_at":   page.UpdatedAt,
 		})
 	if result.Error != nil {
 		page.Version = expectedVersion
@@ -529,7 +538,7 @@ func (r *wikiPageRepository) ListByTypeLight(
 
 	var entries []types.WikiIndexEntry
 	if err := base.
-		Select("slug", "title", "summary", "parent_slug", "category_path", "wiki_path", "depth", "sort_order").
+		Select("slug", "title", "summary", "parent_slug", "category_path", "wiki_path", "depth", "sort_order", "stale_at").
 		Order(r.wikiCategoryRankOrder()).
 		Order("wiki_path ASC").
 		Order("sort_order ASC").

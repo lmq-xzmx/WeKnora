@@ -1228,6 +1228,26 @@ func (s *wikiIngestService) mapOneDocument(
 		return nil, nil, nil
 	}
 
+	// The source document is about to be re-processed: its pages may no
+	// longer match it. Mark them stale NOW, before any rewriting happens —
+	// the pages this pass regenerates have their mark cleared by the
+	// regular update path, so what stays marked is exactly the set of
+	// pages that cite this document and were NOT regenerated.
+	//
+	// Doing it here (rather than at trigger time) keeps the signal tied to
+	// the document that actually changed, and it means a failed ingest
+	// leaves the affected pages honestly flagged instead of quietly stale.
+	if s.wikiService != nil {
+		if marked, markErr := s.wikiService.MarkPagesStaleByKnowledge(
+			ctx, payload.KnowledgeBaseID, knowledgeID, WikiStaleReasonSourceUpdated,
+		); markErr != nil {
+			// Best-effort: a failed mark must not abort the ingest.
+			logger.Warnf(ctx, "wiki ingest: failed to mark pages stale for doc %s: %v", knowledgeID, markErr)
+		} else if marked > 0 {
+			logger.Infof(ctx, "wiki ingest: marked %d page(s) stale for doc %s", marked, knowledgeID)
+		}
+	}
+
 	chunks, err := s.chunkRepo.ListChunksByKnowledgeID(ctx, payload.TenantID, knowledgeID)
 	if err != nil {
 		s.tracker().FailSpan(ctx, wikiSpan, "LIST_CHUNKS_FAILED", err.Error(), err)

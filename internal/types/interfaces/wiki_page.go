@@ -281,6 +281,26 @@ type WikiPageService interface {
 
 	// UpdateIssueStatus updates the status of an issue of kbID (e.g. pending -> resolved/ignored).
 	UpdateIssueStatus(ctx context.Context, kbID string, issueID string, status string) error
+
+	// MarkPagesStaleByKnowledge marks every page of kbID that cites
+	// knowledgeID as possibly out of date (its source document changed).
+	// Pages that the ingest regenerates afterwards have their mark cleared,
+	// so the leftovers are exactly the pages that fell behind their source.
+	MarkPagesStaleByKnowledge(ctx context.Context, kbID string, knowledgeID string, reason string) (int64, error)
+
+	// ListStalePages returns the pages of kbID currently marked stale.
+	ListStalePages(ctx context.Context, kbID string, limit int) ([]*types.WikiPageLite, error)
+
+	// ListContestedSlugs returns the subset of slugs that carries at least
+	// one unresolved conflict.
+	ListContestedSlugs(ctx context.Context, kbID string, slugs []string) (map[string]bool, error)
+
+	// MarkPageStale marks or unmarks one page as possibly out of date.
+	MarkPageStale(ctx context.Context, kbID string, slug string, stale bool) error
+
+	// AdjudicateIssue records the resolution of a conflict: its status, its
+	// priority, and why one side is considered authoritative.
+	AdjudicateIssue(ctx context.Context, kbID string, issueID string, status *string, priority *int, note *string) error
 }
 
 // WikiPageRepository defines the wiki page data persistence interface.
@@ -532,4 +552,25 @@ type WikiPageRepository interface {
 	// UpdateIssueStatus updates the status of an issue of kbID; ErrWikiIssueNotFound
 	// when no such issue belongs to it.
 	UpdateIssueStatus(ctx context.Context, kbID string, issueID string, status string) error
+
+	// MarkStaleByKnowledgeID marks every page citing knowledgeID as stale.
+	MarkStaleByKnowledgeID(ctx context.Context, kbID string, knowledgeID string, reason string) (int64, error)
+
+	// FindPendingIssue returns the open issue of (kb, slug, issueType).
+	FindPendingIssue(ctx context.Context, kbID string, slug string, issueType string) (*types.WikiPageIssue, error)
+
+	// UpdateIssueAdjudication updates status / authority priority / note.
+	UpdateIssueAdjudication(ctx context.Context, kbID string, issueID string, status *string, priority *int, note *string) error
+
+	// MarkStaleBySlug marks one page stale by hand.
+	MarkStaleBySlug(ctx context.Context, kbID string, slug string, reason string) (int64, error)
+
+	// ClearStale clears the stale mark of one page.
+	ClearStale(ctx context.Context, kbID string, slug string) error
+
+	// ListContestedSlugs returns the slugs carrying a pending issue.
+	ListContestedSlugs(ctx context.Context, kbID string, slugs []string) (map[string]bool, error)
+
+	// ListStalePages returns the stale pages of a KB.
+	ListStalePages(ctx context.Context, kbID string, limit int) ([]*types.WikiPageLite, error)
 }
