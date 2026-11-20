@@ -22,6 +22,15 @@ type WikiPageService interface {
 	// persisted without bumping the version.
 	UpdatePage(ctx context.Context, page *types.WikiPage) (*types.WikiPage, error)
 
+	// PublishPage publishes a draft page (P1-5 human publication gate).
+	// Idempotent: publishing an already-published page is a no-op.
+	PublishPage(ctx context.Context, kbID string, slug string) error
+
+	// PublishDraftPages publishes every draft page of the KB and returns
+	// how many were released. Used by the "approve everything pending"
+	// path of the publication gate.
+	PublishDraftPages(ctx context.Context, kbID string) (int, error)
+
 	// UpdatePageMeta updates only metadata (status, source_refs, etc.) without
 	// incrementing version or re-parsing links. Use for publish/archive/source
 	// ref changes driven by internal reconciliation.
@@ -98,6 +107,11 @@ type WikiPageService interface {
 	// GetStats returns aggregate statistics about the wiki.
 	GetStats(ctx context.Context, kbID string) (*types.WikiStats, error)
 
+	// CountPages returns the number of live pages in the KB without
+	// loading any page content. Used by the lint scheduler to pick a
+	// scan cadence.
+	CountPages(ctx context.Context, kbID string) (int64, error)
+
 	// RebuildLinks re-parses all pages and rebuilds bidirectional link references.
 	RebuildLinks(ctx context.Context, kbID string) error
 
@@ -153,6 +167,17 @@ type WikiPageService interface {
 	// cursor. Used by lint to stream the page set without holding it
 	// all in memory at once.
 	ListPagesCursor(ctx context.Context, kbID string, cursor string, limit int) ([]*types.WikiPage, string, error)
+
+	// ListPagesForLint walks the live pages of a KB with a column
+	// projection suited to the lint checks: slug / title / page type /
+	// links / source refs plus the LENGTH of the content. The content
+	// itself is only selected when includeContent is true, which the
+	// caller does for the one check that needs it (missing_cross_ref).
+	//
+	// The filter is `deleted_at IS NULL` only — the archive semantics
+	// were consolidated so that `status='archived'` is a marker, not a
+	// visibility rule.
+	ListPagesForLint(ctx context.Context, kbID string, cursor string, limit int, includeContent bool) ([]*types.WikiLintPageRow, string, error)
 
 	// ListByTypeRecent returns the most-recently-updated pages of the
 	// given type, projected to slug/title/summary, capped at `limit`.
@@ -328,6 +353,13 @@ type WikiPageRepository interface {
 	// the KB without loading every page at once.
 	ListPagesCursor(ctx context.Context, kbID string, cursor string, limit int) ([]*types.WikiPage, string, error)
 
+	// ListPagesForLint walks the live pages of a KB with a column
+	// projection for the lint scan: slug / title / page type / links /
+	// source refs plus the content LENGTH. The content itself is only
+	// loaded when includeContent is true (the missing_cross_ref check
+	// is the only one that needs it).
+	ListPagesForLint(ctx context.Context, kbID string, cursor string, limit int, includeContent bool) ([]*types.WikiLintPageRow, string, error)
+
 	// ListByTypeRecent returns the most-recently-updated pages of the
 	// given type, projected to slug/title/summary, capped at `limit`.
 	// Used by rebuildIndexPage's first-time generation path so the
@@ -422,6 +454,16 @@ type WikiPageRepository interface {
 
 	// CountOrphans returns the number of pages with no inbound links.
 	CountOrphans(ctx context.Context, kbID string) (int64, error)
+
+	// CountLinks returns the total number of out-links across the KB's
+	// live pages. Computed as a database aggregate — the previous
+	// implementation loaded every page row to count them.
+	CountLinks(ctx context.Context, kbID string) (int64, error)
+
+	// CountPages returns the number of live pages in the KB. Cheap by
+	// design (no content loaded) — the lint scheduler uses it to pick a
+	// scan cadence.
+	CountPages(ctx context.Context, kbID string) (int64, error)
 
 	// UpdateWithRevision snapshots the version being superseded and applies
 	// the page update in a single transaction, so history can never contain

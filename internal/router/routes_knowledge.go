@@ -369,6 +369,19 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		wikiRead.GET("/lint", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.Lint)
 		wiki.POST("/auto-fix", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.AutoFix)
 
+		// Lint findings ledger (P1-2b): the write side of the lint loop.
+		wikiRead.GET("/findings", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListFindings)
+		wikiRead.GET("/findings/summary", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.FindingsSummary)
+
+		// Human publication gate (P1-5): release draft pages for readers.
+		//
+		// The slug goes in the body / query, not the path: wiki slugs
+		// contain slashes ("summary/<id>", "entity/<name>"), and gin
+		// only allows a catch-all segment at the END of a path — so
+		// "/pages/*slug/publish" is not a legal route.
+		wiki.POST("/publish", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PublishPage)
+		wiki.POST("/publish-all", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.PublishDraftPages)
+
 		// Issues
 		wikiRead.GET("/issues", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListIssues)
 		wiki.PUT("/issues/:issue_id/status", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.UpdateIssueStatus)

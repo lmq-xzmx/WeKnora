@@ -858,6 +858,59 @@ func bfsEgoSlugs(
 	return visited
 }
 
+// PublishPage publishes a draft page.
+//
+// This is the human side of the P1-5 publication gate: the ingest
+// pipeline leaves freshly generated pages in draft when the KB asks for
+// review, and a person releases them here.
+//
+// Idempotent — publishing an already-published page succeeds without a
+// write.
+func (s *wikiPageService) PublishPage(ctx context.Context, kbID string, slug string) error {
+	page, err := s.repo.GetBySlug(ctx, kbID, slug)
+	if err != nil {
+		return err
+	}
+	if page.Status == types.WikiPageStatusPublished {
+		return nil
+	}
+	page.Status = types.WikiPageStatusPublished
+	return s.repo.Update(ctx, page)
+}
+
+// PublishDraftPages publishes every draft page of the KB and returns
+// how many pages were released.
+func (s *wikiPageService) PublishDraftPages(ctx context.Context, kbID string) (int, error) {
+	published := 0
+	cursor := ""
+	for {
+		pages, next, err := s.repo.ListPagesCursor(ctx, kbID, cursor, 500)
+		if err != nil {
+			return published, err
+		}
+		for _, page := range pages {
+			if page == nil || page.Status != types.WikiPageStatusDraft {
+				continue
+			}
+			if err := s.PublishPage(ctx, kbID, page.Slug); err == nil {
+				published++
+			}
+		}
+		if next == "" {
+			return published, nil
+		}
+		cursor = next
+	}
+}
+
+// CountPages returns the number of live pages in the KB.
+//
+// Cheap by design (no content loaded): the lint scheduler uses it to
+// decide how often to scan, so it must stay a single cheap COUNT.
+func (s *wikiPageService) CountPages(ctx context.Context, kbID string) (int64, error) {
+	return s.repo.CountPages(ctx, kbID)
+}
+
 // GetStats returns aggregate statistics about the wiki
 func (s *wikiPageService) GetStats(ctx context.Context, kbID string) (*types.WikiStats, error) {
 	counts, err := s.repo.CountByType(ctx, kbID)
@@ -875,14 +928,15 @@ func (s *wikiPageService) GetStats(ctx context.Context, kbID string) (*types.Wik
 		return nil, err
 	}
 
-	// Count total links
-	pages, err := s.repo.ListAll(ctx, kbID)
+	// Count total links.
+	//
+	// This used to load EVERY page row (ListAll) and sum the out-links
+	// in Go — tens of megabytes of page content moved into the process to
+	// produce one integer, on every lint pass. The repository does the
+	// same aggregate in SQL now.
+	totalLinks, err := s.repo.CountLinks(ctx, kbID)
 	if err != nil {
 		return nil, err
-	}
-	var totalLinks int64
-	for _, p := range pages {
-		totalLinks += int64(len(p.OutLinks))
 	}
 
 	// Get recent updates (last 10)
@@ -1028,6 +1082,15 @@ func (s *wikiPageService) ListAllSlugs(ctx context.Context, kbID string) ([]stri
 // ListPagesCursor is the lint-side cursor pagination over wiki_pages.
 func (s *wikiPageService) ListPagesCursor(ctx context.Context, kbID string, cursor string, limit int) ([]*types.WikiPage, string, error) {
 	return s.repo.ListPagesCursor(ctx, kbID, cursor, limit)
+}
+
+// ListPagesForLint walks the live pages of a KB with a column
+// projection suited to the lint checks (no page content unless the
+// caller asks for a deep scan).
+func (s *wikiPageService) ListPagesForLint(
+	ctx context.Context, kbID string, cursor string, limit int, includeContent bool,
+) ([]*types.WikiLintPageRow, string, error) {
+	return s.repo.ListPagesForLint(ctx, kbID, cursor, limit, includeContent)
 }
 
 // ListByTypeRecent caps the page count for first-time index intro

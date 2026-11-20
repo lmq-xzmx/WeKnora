@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -36,6 +37,11 @@ type WikiLintIssue struct {
 	Type     WikiLintIssueType     `json:"type"`
 	Severity WikiLintIssueSeverity `json:"severity"`
 	PageSlug string                `json:"page_slug"`
+	// PageID identifies the page the issue is about. It is carried
+	// alongside the slug so the findings ledger can reference the page
+	// by id (P1-2a) — the slug is a human-readable label, the id is the
+	// join key.
+	PageID string `json:"page_id,omitempty"`
 	// TargetSlug identifies the other page involved in the issue (e.g. the
 	// broken link target, or the entity slug for a missing cross-ref). It is
 	// the structured field used by AutoFix instead of parsing Description.
@@ -51,13 +57,63 @@ type WikiLintReport struct {
 	HealthScore     int              `json:"health_score"` // 0-100
 	Stats           *types.WikiStats `json:"stats"`
 	Summary         string           `json:"summary"`
+	// CheckedTypes lists the issue types this pass actually evaluated.
+	// A shallow pass (the scheduled one) skips the O(N×M) cross-reference
+	// check, and the ledger needs to know that so it does not close the
+	// findings of the type that was not looked at.
+	CheckedTypes []string `json:"checked_types,omitempty"`
 }
+
+// WikiLintOptions controls the depth of one lint pass.
+//
+// The two knobs the design settled on after measuring the lint cost at
+// 4w-page scale:
+//
+//   - **scan depth**: the O(N×M) missing_cross_ref check is skipped by
+//     the scheduled pass (it is a full-text substring match of every
+//     entity title against every page body — by far the most expensive
+//     check, and the only one that needs page content at all);
+//   - **cadence**: who runs the pass and how often (see the scheduler).
+type WikiLintOptions struct {
+	// SkipMissingCrossRef skips the O(N×M) cross-reference check.
+	SkipMissingCrossRef bool
+}
+
+// CheckedTypes returns the issue types a pass with these options
+// evaluates. The ledger uses it to decide which open findings may be
+// closed by this pass — closing the findings of a type that was not
+// checked would silently forget real problems.
+func (o WikiLintOptions) CheckedTypes() []string {
+	types := []string{
+		string(LintIssueOrphanPage),
+		string(LintIssueBrokenLink),
+		string(LintIssueStaleRef),
+		string(LintIssueEmptyContent),
+	}
+	if !o.SkipMissingCrossRef {
+		types = append(types, string(LintIssueMissingCrossRef))
+	}
+	return types
+}
+
+// Deep returns options for a thorough pass (every check).
+func DeepLintOptions() WikiLintOptions { return WikiLintOptions{} }
+
+// ShallowLintOptions returns options for the scheduled pass: every
+// check except the O(N×M) cross-reference one.
+func ShallowLintOptions() WikiLintOptions { return WikiLintOptions{SkipMissingCrossRef: true} }
 
 // WikiLintService provides wiki health checking capabilities
 type WikiLintService struct {
 	wikiService      interfaces.WikiPageService
 	kbService        interfaces.KnowledgeBaseService
 	knowledgeService interfaces.KnowledgeService
+	// findingRepo persists the lint results. Until P1-2b it was nil —
+	// the lint service detected problems and threw them away, so the
+	// "lint drives rebuild" loop the design assumes had no data to
+	// drive it with. A nil repo degrades to detect-and-report (the old
+	// behaviour) instead of failing.
+	findingRepo interfaces.WikiLintFindingRepository
 }
 
 // NewWikiLintService creates a new wiki lint service
@@ -65,11 +121,13 @@ func NewWikiLintService(
 	wikiService interfaces.WikiPageService,
 	kbService interfaces.KnowledgeBaseService,
 	knowledgeService interfaces.KnowledgeService,
+	findingRepo interfaces.WikiLintFindingRepository,
 ) *WikiLintService {
 	return &WikiLintService{
 		wikiService:      wikiService,
 		kbService:        kbService,
 		knowledgeService: knowledgeService,
+		findingRepo:      findingRepo,
 	}
 }
 
@@ -81,10 +139,13 @@ const lintCursorBatch = 200
 
 // RunLint performs a comprehensive health check on a wiki knowledge base.
 //
+// This is the read-only form: it detects and reports, it never writes.
+// Use RunLintAndPersist to also record the findings in the ledger.
+//
 // At 4w-document scale the legacy "load every page in one shot"
 // approach was the dominant tail in this method (and intermittently
-// caused OOM in production). We now walk the page set via
-// ListPagesCursor in lintCursorBatch-sized windows, accumulating
+// caused OOM in production). We now walk the page set via a column
+// projection in lintCursorBatch-sized windows, accumulating
 // issues incrementally — memory stays bounded regardless of KB size.
 //
 // We also drop the GetGraph(Limit:0) call that the legacy path used
@@ -92,6 +153,13 @@ const lintCursorBatch = 200
 // over the same predicate (kbID + status<>archived), so it gives the
 // same answer at a fraction of the cost.
 func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintReport, error) {
+	return s.RunLintWithOptions(ctx, kbID, DeepLintOptions())
+}
+
+// RunLintWithOptions runs the lint with an explicit scan depth.
+func (s *WikiLintService) RunLintWithOptions(
+	ctx context.Context, kbID string, opts WikiLintOptions,
+) (*WikiLintReport, error) {
 	// Validate KB
 	kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
 	if err != nil {
@@ -136,9 +204,10 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 
 	cursor := ""
 	for {
-		pages, next, err := s.wikiService.ListPagesCursor(ctx, kbID, cursor, lintCursorBatch)
+		pages, next, err := s.wikiService.ListPagesForLint(
+			ctx, kbID, cursor, lintCursorBatch, false)
 		if err != nil {
-			return nil, fmt.Errorf("list pages cursor: %w", err)
+			return nil, fmt.Errorf("list pages for lint: %w", err)
 		}
 		if len(pages) == 0 {
 			break
@@ -156,6 +225,7 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 						Type:        LintIssueOrphanPage,
 						Severity:    SeverityWarning,
 						PageSlug:    page.Slug,
+						PageID:      page.ID,
 						Description: fmt.Sprintf("Page '%s' has no inbound links — it's disconnected from the wiki", page.Title),
 						AutoFixable: false,
 					})
@@ -170,6 +240,7 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 						Type:        LintIssueBrokenLink,
 						Severity:    SeverityError,
 						PageSlug:    page.Slug,
+						PageID:      page.ID,
 						TargetSlug:  outLink,
 						Description: fmt.Sprintf("Page '%s' links to [[%s]] which does not exist", page.Title, outLink),
 						AutoFixable: true,
@@ -178,13 +249,20 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 			}
 
 			// Check 3: Empty content.
-			content := strings.TrimSpace(page.Content)
-			if len(content) < 50 {
+			//
+			// The projection carries the content LENGTH, not the content
+			// (N3): four of the five checks never look at the text, and
+			// moving every page body through the process is what made a
+			// lint pass expensive at 4w pages. The length is computed
+			// with BTRIM in SQL, matching the old TrimSpace semantics
+			// closely enough for a 50-character threshold.
+			if page.ContentLength < 50 {
 				issues = append(issues, WikiLintIssue{
 					Type:        LintIssueEmptyContent,
 					Severity:    SeverityWarning,
 					PageSlug:    page.Slug,
-					Description: fmt.Sprintf("Page '%s' has very little content (%d chars)", page.Title, len(content)),
+					PageID:      page.ID,
+					Description: fmt.Sprintf("Page '%s' has very little content (%d chars)", page.Title, page.ContentLength),
 					AutoFixable: true,
 				})
 			}
@@ -210,6 +288,7 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 							Type:        LintIssueStaleRef,
 							Severity:    SeverityError,
 							PageSlug:    page.Slug,
+							PageID:      page.ID,
 							TargetSlug:  kid,
 							Description: fmt.Sprintf("Page '%s' references deleted knowledge %s", page.Title, kid),
 							AutoFixable: true,
@@ -226,46 +305,53 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 
 	// Second-pass walk: missing-cross-ref check. This needs the full
 	// entitySlugs map (built in pass 1), so it has to be a separate
-	// pass — but it's still streaming.
-	cursor = ""
-	for {
-		pages, next, err := s.wikiService.ListPagesCursor(ctx, kbID, cursor, lintCursorBatch)
-		if err != nil {
-			return nil, fmt.Errorf("list pages cursor (pass 2): %w", err)
-		}
-		if len(pages) == 0 {
-			break
-		}
-		for _, page := range pages {
-			lowerContent := strings.ToLower(page.Content)
-			outLinkSet := make(map[string]struct{}, len(page.OutLinks))
-			for _, l := range page.OutLinks {
-				outLinkSet[l] = struct{}{}
+	// pass — but it is still streaming.
+	//
+	// This is the O(N×M) check and the only one that needs page
+	// CONTENT, so it is the one the scheduled pass skips.
+	if !opts.SkipMissingCrossRef {
+		cursor = ""
+		for {
+			pages, next, err := s.wikiService.ListPagesForLint(
+				ctx, kbID, cursor, lintCursorBatch, true)
+			if err != nil {
+				return nil, fmt.Errorf("list pages for lint (pass 2): %w", err)
 			}
-			for slug, title := range entitySlugs {
-				if slug == page.Slug || title == "" {
-					continue
-				}
-				if !strings.Contains(lowerContent, strings.ToLower(title)) {
-					continue
-				}
-				if _, linked := outLinkSet[slug]; linked {
-					continue
-				}
-				issues = append(issues, WikiLintIssue{
-					Type:        LintIssueMissingCrossRef,
-					Severity:    SeverityInfo,
-					PageSlug:    page.Slug,
-					TargetSlug:  slug,
-					Description: fmt.Sprintf("Page '%s' mentions '%s' but doesn't link to [[%s]]", page.Title, title, slug),
-					AutoFixable: false,
-				})
+			if len(pages) == 0 {
+				break
 			}
+			for _, page := range pages {
+				lowerContent := strings.ToLower(page.Content)
+				outLinkSet := make(map[string]struct{}, len(page.OutLinks))
+				for _, l := range page.OutLinks {
+					outLinkSet[l] = struct{}{}
+				}
+				for slug, title := range entitySlugs {
+					if slug == page.Slug || title == "" {
+						continue
+					}
+					if !strings.Contains(lowerContent, strings.ToLower(title)) {
+						continue
+					}
+					if _, linked := outLinkSet[slug]; linked {
+						continue
+					}
+					issues = append(issues, WikiLintIssue{
+						Type:        LintIssueMissingCrossRef,
+						Severity:    SeverityInfo,
+						PageSlug:    page.Slug,
+						PageID:      page.ID,
+						TargetSlug:  slug,
+						Description: fmt.Sprintf("Page '%s' mentions '%s' but doesn't link to [[%s]]", page.Title, title, slug),
+						AutoFixable: false,
+					})
+				}
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
 		}
-		if next == "" {
-			break
-		}
-		cursor = next
 	}
 
 	// Calculate health score
@@ -335,19 +421,140 @@ func (s *WikiLintService) RunLint(ctx context.Context, kbID string) (*WikiLintRe
 		HealthScore:     healthScore,
 		Stats:           stats,
 		Summary:         summary.String(),
+		CheckedTypes:    opts.CheckedTypes(),
 	}
 
-	logger.Infof(ctx, "wiki lint: KB %s — health score %d/100, %d issues", kbID, healthScore, len(issues))
+	logger.Infof(ctx, "wiki lint: KB %s — health score %d/100, %d issues (checked: %v)",
+		kbID, healthScore, len(issues), report.CheckedTypes)
 
 	return report, nil
 }
 
+// RunLintAndPersist runs the lint and records the findings in the
+// ledger (P1-2b).
+//
+// This is the missing write side of the "lint drives rebuild" loop: the
+// findings used to be detected and dropped on the floor, so nothing
+// downstream could act on them.
+//
+// Ledger semantics:
+//
+//   - a finding that is still detected is refreshed (last_seen_at
+//     moves, the row stays open);
+//   - a finding that is no longer detected is closed — but only if its
+//     issue type was actually checked by this pass. A shallow pass must
+//     not close the missing_cross_ref findings it never looked at;
+//   - findings a human marked 'ignored' are left alone.
+func (s *WikiLintService) RunLintAndPersist(ctx context.Context, kbID string) (*WikiLintReport, error) {
+	return s.RunLintAndPersistWithOptions(ctx, kbID, DeepLintOptions())
+}
+
+// RunLintAndPersistWithOptions runs the lint at the given depth and
+// records the findings in the ledger.
+func (s *WikiLintService) RunLintAndPersistWithOptions(
+	ctx context.Context, kbID string, opts WikiLintOptions,
+) (*WikiLintReport, error) {
+	report, err := s.RunLintWithOptions(ctx, kbID, opts)
+	if err != nil {
+		return nil, err
+	}
+	if s.findingRepo == nil {
+		logger.Warnf(ctx, "wiki lint: no findings repository wired — results are not persisted")
+		return report, nil
+	}
+
+	findings := lintIssuesToFindings(ctx, kbID, report.Issues)
+	fingerprints := make([]string, 0, len(findings))
+	for _, f := range findings {
+		fingerprints = append(fingerprints, f.Fingerprint)
+	}
+
+	inserted, refreshed, err := s.findingRepo.UpsertFindings(ctx, findings)
+	if err != nil {
+		return report, fmt.Errorf("persist lint findings: %w", err)
+	}
+
+	closed, err := s.findingRepo.ResolveMissing(
+		ctx, kbID, report.CheckedTypes, fingerprints, time.Now())
+	if err != nil {
+		return report, fmt.Errorf("resolve stale lint findings: %w", err)
+	}
+
+	logger.Infof(ctx,
+		"wiki lint ledger: KB %s — %d findings (%d new, %d refreshed, %d closed)",
+		kbID, len(findings), inserted, refreshed, closed)
+	return report, nil
+}
+
+// lintIssuesToFindings converts lint issues into ledger rows.
+func lintIssuesToFindings(ctx context.Context, kbID string, issues []WikiLintIssue) []*types.WikiLintFinding {
+	findings := make([]*types.WikiLintFinding, 0, len(issues))
+	for _, issue := range issues {
+		findings = append(findings, &types.WikiLintFinding{
+			TenantID:        types.MustTenantIDFromContext(ctx),
+			KnowledgeBaseID: kbID,
+			PageID:          issue.PageID,
+			Slug:            issue.PageSlug,
+			TargetSlug:      issue.TargetSlug,
+			IssueType:       string(issue.Type),
+			Severity:        string(issue.Severity),
+			Status:          types.WikiLintFindingOpen,
+			Description:     issue.Description,
+			AutoFixable:     issue.AutoFixable,
+			Fingerprint:     types.WikiLintFingerprint(string(issue.Type), issue.PageSlug, issue.TargetSlug),
+		})
+	}
+	return findings
+}
+
+// MarkFindingsResolved closes the given findings in the ledger.
+//
+// AutoFix calls this after a successful fix so the ledger reflects
+// reality immediately instead of waiting for the next lint pass —
+// otherwise a fixed page would keep showing up as an open finding and
+// (worse) keep being fed back into the ingest prompts.
+func (s *WikiLintService) MarkFindingsResolved(
+	ctx context.Context, kbID string, fingerprints []string,
+) error {
+	if s.findingRepo == nil || len(fingerprints) == 0 {
+		return nil
+	}
+	if _, err := s.findingRepo.MarkResolved(ctx, kbID, fingerprints, time.Now()); err != nil {
+		return fmt.Errorf("mark lint findings resolved: %w", err)
+	}
+	return nil
+}
+
+// ListFindings returns the ledger rows of a KB.
+func (s *WikiLintService) ListFindings(
+	ctx context.Context, filter types.WikiLintFindingFilter,
+) (*types.WikiLintFindingList, error) {
+	if s.findingRepo == nil {
+		return &types.WikiLintFindingList{Items: []*types.WikiLintFinding{}}, nil
+	}
+	return s.findingRepo.List(ctx, filter)
+}
+
+// FindingSummary counts the open findings of a KB per type / severity.
+func (s *WikiLintService) FindingSummary(
+	ctx context.Context, kbID string,
+) (*types.WikiLintFindingSummary, error) {
+	if s.findingRepo == nil {
+		return &types.WikiLintFindingSummary{
+			KnowledgeBaseID: kbID,
+			ByType:          map[string]int64{},
+			BySeverity:      map[string]int64{},
+		}, nil
+	}
+	return s.findingRepo.Summary(ctx, kbID)
+}
+
 // AutoFixOptions 控制 AutoFix 的行为。
 //
-// DryRun 是 P1-4a 引入的安全阀：AutoFix 的 stale_ref 分支会走到 DeletePage，
-// 而 DeletePage 会连带物理删除该页的全部 revisions（见 wikiPageService.DeletePage
+// DryRun 是 P1-4a 引入的安全阀：AutoFix 的 stale_ref 分支会走到 DeletePage,
+// 而 DeletePage 会连带删除该页的全部 revisions（见 wikiPageService.DeletePage
 // 的 DeleteRevisionsByPage 调用）——也就是说，一次误判就会造成**不可逆**的
-// 内容丢失（页面行是软删、可经 SQL 捞回，但版本历史被物理删除且全仓无
+// 内容丢失（页面行是软删、可经 SQL 捞回，但版本历史被删除且全仓无
 // Unscoped/Restore 路径）。
 //
 // 生产实测（43410253）显示这条路径确实在跑：450 个软删页说明 AutoFix 删过页。
@@ -372,19 +579,35 @@ type AutoFixResult struct {
 // AutoFix attempts to automatically fix fixable issues.
 //
 // opts 为 nil 时等价于 AutoFixOptions{}（直接执行，不演练）。
+//
+// A dry run writes NOTHING — not even the findings ledger — so that
+// "what would this do" can be answered without side effects. A real run
+// records the findings first (so the ledger sees what was detected),
+// applies the fixes, and then closes the findings it actually fixed.
 func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFixOptions) (*AutoFixResult, error) {
-	report, err := s.RunLint(ctx, kbID)
-	if err != nil {
-		return nil, err
-	}
-
 	effective := AutoFixOptions{}
 	if opts != nil {
 		effective = *opts
 	}
+
+	var report *WikiLintReport
+	var err error
+	if effective.DryRun {
+		report, err = s.RunLintWithOptions(ctx, kbID, DeepLintOptions())
+	} else {
+		report, err = s.RunLintAndPersistWithOptions(ctx, kbID, DeepLintOptions())
+	}
+	if err != nil {
+		return nil, err
+	}
+
 	result := &AutoFixResult{DryRun: effective.DryRun}
 
 	fixed := 0
+	// Fingerprints of the findings this run actually fixed — closed in
+	// the ledger at the end so the ledger and the pages agree.
+	fixedFingerprints := make([]string, 0, len(report.Issues))
+
 	for _, issue := range report.Issues {
 		if !issue.AutoFixable {
 			continue
@@ -411,6 +634,8 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 			page.Content = strings.ReplaceAll(page.Content, "[["+target+"]]", target)
 			if err := s.wikiService.UpdateAutoLinkedContent(ctx, page); err == nil {
 				fixed++
+				fixedFingerprints = append(fixedFingerprints,
+					types.WikiLintFingerprint(string(issue.Type), issue.PageSlug, issue.TargetSlug))
 			}
 
 		case LintIssueEmptyContent:
@@ -434,6 +659,8 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 			// collides with the partial unique index on (kb_id, slug).
 			if err := s.wikiService.ArchivePage(ctx, kbID, issue.PageSlug); err == nil {
 				fixed++
+				fixedFingerprints = append(fixedFingerprints,
+					types.WikiLintFingerprint(string(issue.Type), issue.PageSlug, issue.TargetSlug))
 			}
 
 		case LintIssueStaleRef:
@@ -443,8 +670,8 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 			// model would still link to it from other pages and the
 			// wiki_read_source_doc drill-down would always fail.
 			//
-			// ⚠️ 这条分支会走 DeletePage，而 DeletePage 会物理删除该页的
-			// 全部 revisions（不可逆）。dry-run 下只报告，不执行。
+			// ⚠️ 这条分支会走 DeletePage，而 DeletePage 会连带处理该页的
+			// 全部 revisions（P1-4a 后改为软删归档）。dry-run 下只报告，不执行。
 			if issue.TargetSlug == "" {
 				continue
 			}
@@ -465,6 +692,8 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 				}
 				if err := s.wikiService.DeletePage(ctx, kbID, page.Slug); err == nil {
 					fixed++
+					fixedFingerprints = append(fixedFingerprints,
+						types.WikiLintFingerprint(string(issue.Type), issue.PageSlug, issue.TargetSlug))
 				}
 			} else if len(remaining) != len(page.SourceRefs) {
 				if effective.DryRun {
@@ -476,6 +705,8 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 				page.SourceRefs = remaining
 				if err := s.wikiService.UpdatePageMeta(ctx, page); err == nil {
 					fixed++
+					fixedFingerprints = append(fixedFingerprints,
+						types.WikiLintFingerprint(string(issue.Type), issue.PageSlug, issue.TargetSlug))
 				}
 			}
 		}
@@ -484,6 +715,14 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 	// Rebuild links after fixes
 	if fixed > 0 {
 		_ = s.wikiService.RebuildLinks(ctx, kbID)
+	}
+
+	// Close the findings this run fixed, so the ledger and the pages
+	// agree immediately (rather than after the next lint pass).
+	if len(fixedFingerprints) > 0 {
+		if err := s.MarkFindingsResolved(ctx, kbID, fixedFingerprints); err != nil {
+			logger.Warnf(ctx, "wiki auto-fix: failed to close fixed findings for KB %s: %v", kbID, err)
+		}
 	}
 
 	result.Fixed = fixed

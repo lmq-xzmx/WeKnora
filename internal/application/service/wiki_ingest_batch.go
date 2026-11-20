@@ -72,6 +72,7 @@ func (s *wikiIngestService) scheduleFollowUp(ctx context.Context, payload WikiIn
 // The cache is per-call (goroutine-safe via fetchMu), so each task gets a fresh,
 // isolated view.
 func (s *wikiIngestService) newWikiBatchContext(
+	ctx context.Context,
 	kbID string,
 	wikiConfig *types.WikiConfig,
 ) *WikiBatchContext {
@@ -175,6 +176,19 @@ func (s *wikiIngestService) newWikiBatchContext(
 		extractionInstructions = wikiConfig.ExtractionInstructions
 		maxPagesPerIngest = wikiConfig.MaxPagesPerIngest
 	}
+
+	// P1-3：把 lint 台账里的 open findings 回灌进提示词。
+	//
+	// 这是「越用越自整理」闭环的最后一环：台账把系统自动发现的问题存
+	// 下来（此前它们检出即丢），回灌让下一次 ingest 顺手改掉一部分。
+	// 失败时**不阻断 ingest** —— 回灌是增强项，不能因为台账读不出来
+	// 就让整条摄入失败。
+	backfill := s.lintBackfill(ctx, kbID)
+	if !backfill.Empty() {
+		extractionInstructions = mergeBackfillInstructions(extractionInstructions, backfill.ExtractionInstructions)
+		contentInstructions = mergeBackfillInstructions(contentInstructions, backfill.ContentInstructions)
+	}
+
 	return &WikiBatchContext{
 		SlugTitle: func(ctx context.Context, slug string) string {
 			m := resolveSlugs(ctx, []string{slug})
@@ -431,7 +445,7 @@ func (s *wikiIngestService) ProcessWikiIngest(ctx context.Context, t *asynq.Task
 		wikiConfig = kb.WikiConfig
 	}
 
-	batchCtx := s.newWikiBatchContext(payload.KnowledgeBaseID, wikiConfig)
+	batchCtx := s.newWikiBatchContext(ctx, payload.KnowledgeBaseID, wikiConfig)
 
 	// 1. MAP PHASE (Parallel extraction and generation of updates)
 	var mapMu sync.Mutex
@@ -1090,7 +1104,7 @@ func (s *wikiIngestService) ProcessWikiFinalize(ctx context.Context, t *asynq.Ta
 		logger.Warnf(ctx, "wiki finalize: no synthesis model for KB %s, skipping index rebuild", payload.KnowledgeBaseID)
 	}
 
-	batchCtx := s.newWikiBatchContext(payload.KnowledgeBaseID, kb.WikiConfig)
+	batchCtx := s.newWikiBatchContext(ctx, payload.KnowledgeBaseID, kb.WikiConfig)
 	lang := types.LanguageNameFromContext(ctx)
 
 	indexRebuilt := false

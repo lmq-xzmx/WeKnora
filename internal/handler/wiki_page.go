@@ -1058,13 +1058,132 @@ func (h *WikiPageHandler) Lint(c *gin.Context) {
 		return
 	}
 
-	report, err := h.lintService.RunLint(c.Request.Context(), kbID)
+	// Manual runs feed the ledger too: the operator who clicks "lint"
+	// wants the result to stick, not to evaporate. The scheduled scanner
+	// and the manual one share the same idempotent write path.
+	report, err := h.lintService.RunLintAndPersist(c.Request.Context(), kbID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, report)
+}
+
+// ListFindings godoc
+// @Summary      List lint findings
+// @Description  List the lint findings ledger of a knowledge base. Optional filters: issue_type, status.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id      path   string  true   "Knowledge base ID"
+// @Param        issue_type query  string  false  "Filter by issue type"
+// @Param        status     query  string  false  "Filter by processing status (open/resolved/ignored)"
+// @Param        limit      query  int     false  "Max rows (default 100)"
+// @Success      200  {object}  types.WikiLintFindingList
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/findings [get]
+func (h *WikiPageHandler) ListFindings(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "100"))
+	list, err := h.lintService.ListFindings(c.Request.Context(), types.WikiLintFindingFilter{
+		KnowledgeBaseID: kbID,
+		IssueType:       c.Query("issue_type"),
+		Status:          c.Query("status"),
+		Limit:           limit,
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// FindingsSummary godoc
+// @Summary      Lint findings summary
+// @Description  Count the open lint findings of a knowledge base by type and severity.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path  string  true  "Knowledge base ID"
+// @Success      200  {object}  types.WikiLintFindingSummary
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/findings/summary [get]
+func (h *WikiPageHandler) FindingsSummary(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	summary, err := h.lintService.FindingSummary(c.Request.Context(), kbID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, summary)
+}
+
+// PublishPage godoc
+// @Summary      Publish a draft wiki page
+// @Description  Release a draft page for readers (P1-5 human publication gate).
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path   string  true  "Knowledge base ID"
+// @Param        slug   query  string  true  "Page slug (may contain slashes)"
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/publish [post]
+func (h *WikiPageHandler) PublishPage(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	// The slug may also arrive in the body — query params are simpler
+	// for a slug that contains slashes.
+	slug := strings.TrimSpace(c.Query("slug"))
+	if slug == "" {
+		var body struct {
+			Slug string `json:"slug"`
+		}
+		if err := c.ShouldBindJSON(&body); err == nil {
+			slug = strings.TrimSpace(body.Slug)
+		}
+	}
+	if slug == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "slug is required"})
+		return
+	}
+	if err := h.wikiService.PublishPage(c.Request.Context(), kbID, slug); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"published": slug})
+}
+
+// PublishDraftPages godoc
+// @Summary      Publish all draft wiki pages
+// @Description  Release every draft page of the knowledge base for readers (P1-5 human publication gate).
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path  string  true  "Knowledge base ID"
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/publish-all [post]
+func (h *WikiPageHandler) PublishDraftPages(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	published, err := h.wikiService.PublishDraftPages(c.Request.Context(), kbID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"published": published})
 }
 
 // AutoFix godoc

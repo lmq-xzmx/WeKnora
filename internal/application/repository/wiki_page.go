@@ -999,6 +999,73 @@ func (r *wikiPageRepository) ListPagesCursor(
 	return pages, nextCursor, nil
 }
 
+// ListPagesForLint walks the live pages of a KB with a column
+// projection, for the lint scan.
+//
+// Two things this method does that ListPagesCursor does not:
+//
+//  1. **Column projection.** The lint checks need slug / links /
+//     source_refs and the LENGTH of the content — not the content
+//     itself. Loading full rows on a 40k-page KB means moving tens of
+//     megabytes of TEXT through the process for four checks that never
+//     read it. includeContent=true switches the content column on for
+//     the one check that needs it (missing_cross_ref).
+//
+//  2. **Filter on deleted_at only.** The archive semantics were
+//     consolidated (P1-4b): `status='archived'` is now a human-readable
+//     marker, and the *filter* is "the row is not soft-deleted". A row
+//     that says status='archived' but was never soft-deleted is a live
+//     page that happens to carry the marker — hiding it would be
+//     exactly the "two fields each telling their own story" trap. The
+//     explicit `deleted_at IS NULL` below replaces the GORM auto-filter
+//     because this is a hand-written projection.
+//
+// The cursor is the page id (same contract as ListPagesCursor), so the
+// two can be mixed in one scan.
+func (r *wikiPageRepository) ListPagesForLint(
+	ctx context.Context,
+	kbID string,
+	cursor string,
+	limit int,
+	includeContent bool,
+) ([]*types.WikiLintPageRow, string, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	if limit > 500 {
+		limit = 500
+	}
+
+	selectCols := "id, slug, title, page_type, " +
+		"CHAR_LENGTH(content) AS content_length, " +
+		"COALESCE(in_links, '[]'::jsonb) AS in_links, " +
+		"COALESCE(out_links, '[]'::jsonb) AS out_links, " +
+		"COALESCE(source_refs, '[]'::jsonb) AS source_refs"
+	if includeContent {
+		selectCols += ", content"
+	}
+
+	q := r.db.WithContext(ctx).
+		Model(&types.WikiPage{}).
+		Select(selectCols).
+		Where("knowledge_base_id = ? AND deleted_at IS NULL", kbID).
+		Order("id ASC").
+		Limit(limit)
+	if cursor != "" {
+		q = q.Where("id > ?", cursor)
+	}
+
+	var rows []*types.WikiLintPageRow
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, "", err
+	}
+	nextCursor := ""
+	if len(rows) == limit {
+		nextCursor = rows[len(rows)-1].ID
+	}
+	return rows, nextCursor, nil
+}
+
 // ListByTypeRecent returns up to `limit` summary-typed pages ordered
 // by updated_at DESC, projected to slug/title/summary. Used by the
 // rebuildIndexPage first-time generation path — historically that
@@ -1431,6 +1498,46 @@ func (r *wikiPageRepository) CountOrphans(ctx context.Context, kbID string) (int
 		Where(r.wikiEmptyInLinksPredicate()).
 		// Exclude the index page because it is naturally a root page.
 		Where("page_type <> ?", types.WikiPageTypeIndex).
+		Count(&count).Error; err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
+// CountLinks returns the total number of out-links across the KB's live
+// pages.
+//
+// It exists because the previous implementation counted links by loading
+// EVERY page row into memory (ListAll) and summing len(OutLinks) — on a
+// 40k-page KB that is tens of megabytes of TEXT moved into the process
+// to produce one integer, and GetStats (which the lint pass calls) hit
+// it on every run. The aggregate does the same work in the database.
+func (r *wikiPageRepository) CountLinks(ctx context.Context, kbID string) (int64, error) {
+	var total int64
+	err := r.db.WithContext(ctx).
+		Model(&types.WikiPage{}).
+		Where("knowledge_base_id = ? AND deleted_at IS NULL", kbID).
+		// jsonb_array_length() raises on a scalar / NULL column, and
+		// legacy rows do carry non-array out_links — so the array-ness
+		// is checked per row instead of being assumed.
+		Select("COALESCE(SUM(CASE WHEN jsonb_typeof(out_links) = 'array' " +
+			"THEN jsonb_array_length(out_links) ELSE 0 END), 0)").
+		Scan(&total).Error
+	if err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+// CountPages returns the number of live pages in the KB.
+//
+// Cheap by design: it is the number the lint scheduler uses to decide
+// how often to scan, so it must not pull any page content.
+func (r *wikiPageRepository) CountPages(ctx context.Context, kbID string) (int64, error) {
+	var count int64
+	if err := r.db.WithContext(ctx).
+		Model(&types.WikiPage{}).
+		Where("knowledge_base_id = ? AND deleted_at IS NULL", kbID).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}

@@ -391,7 +391,12 @@ type wikiIngestService struct {
 	audit          interfaces.AuditLogService
 	pendingRepo    interfaces.TaskPendingOpsRepository
 	deadLetterRepo interfaces.TaskDeadLetterRepository
-	redisClient    *redis.Client // nil in Lite mode (no Redis)
+	// lintFindingRepo reads the lint findings ledger so the open
+	// findings can be fed back into the extraction / reduction prompts
+	// (P1-3). nil disables the backfill — the pipeline then works
+	// exactly as before, just without the extra guidance.
+	lintFindingRepo interfaces.WikiLintFindingRepository
+	redisClient     *redis.Client // nil in Lite mode (no Redis)
 	// spanTracker lets per-document map work surface as a
 	// postprocess.wiki subspan in the knowledge trace tree. Async
 	// batch design means we look up the parent attempt by knowledge
@@ -431,22 +436,24 @@ func NewWikiIngestService(
 	audit interfaces.AuditLogService,
 	pendingRepo interfaces.TaskPendingOpsRepository,
 	deadLetterRepo interfaces.TaskDeadLetterRepository,
+	lintFindingRepo interfaces.WikiLintFindingRepository,
 	redisClient *redis.Client,
 	spanTracker SpanTracker,
 ) interfaces.TaskHandler {
 	svc := &wikiIngestService{
-		wikiService:    wikiService,
-		kbService:      kbService,
-		knowledgeSvc:   knowledgeSvc,
-		knowledgeRepo:  knowledgeRepo,
-		chunkRepo:      chunkRepo,
-		modelService:   modelService,
-		task:           task,
-		audit:          audit,
-		pendingRepo:    pendingRepo,
-		deadLetterRepo: deadLetterRepo,
-		redisClient:    redisClient,
-		spanTracker:    spanTracker,
+		wikiService:     wikiService,
+		kbService:       kbService,
+		knowledgeSvc:    knowledgeSvc,
+		knowledgeRepo:   knowledgeRepo,
+		chunkRepo:       chunkRepo,
+		modelService:    modelService,
+		task:            task,
+		audit:           audit,
+		pendingRepo:     pendingRepo,
+		deadLetterRepo:  deadLetterRepo,
+		lintFindingRepo: lintFindingRepo,
+		redisClient:     redisClient,
+		spanTracker:     spanTracker,
 	}
 	return svc
 }
@@ -2337,7 +2344,23 @@ func splitSummaryLine(raw string) (summary string, content string) {
 
 // publishDraftPages transitions draft pages to published status after ingest completes.
 // This ensures users don't see half-built pages during the ingest process.
+//
+// P1-5: the human publication gate. When the KB sets
+// wiki_config.require_review, freshly generated pages STAY in draft until
+// a human approves them — the pipeline writes the content, the person
+// decides whether the world sees it. The gate is off by default, so
+// existing knowledge bases keep their current behaviour.
+//
+// The draft pages are not hidden from the KB owner: the wiki browser
+// lists them with their status, and the publish endpoint releases them
+// one at a time (or in bulk).
 func (s *wikiIngestService) publishDraftPages(ctx context.Context, kbID string, slugs []string) {
+	if s.kbRequireReview(ctx, kbID) {
+		logger.Infof(ctx,
+			"wiki ingest: KB %s requires review — %d page(s) held in draft for human approval",
+			kbID, len(slugs))
+		return
+	}
 	for _, slug := range slugs {
 		page, err := s.wikiService.GetPageBySlug(ctx, kbID, slug)
 		if err != nil || page == nil {
@@ -2350,6 +2373,23 @@ func (s *wikiIngestService) publishDraftPages(ctx context.Context, kbID string, 
 			}
 		}
 	}
+}
+
+// kbRequireReview reports whether the KB asks for a human publication
+// gate.
+//
+// A KB that cannot be read (deleted mid-flight, tenant gone) is treated
+// as NOT requiring review: the pages stay in draft, which is the safe
+// direction — a page that is not published cannot mislead anyone.
+func (s *wikiIngestService) kbRequireReview(ctx context.Context, kbID string) bool {
+	if s.kbService == nil {
+		return false
+	}
+	kb, err := s.kbService.GetKnowledgeBaseByIDOnly(ctx, kbID)
+	if err != nil || kb == nil {
+		return false
+	}
+	return kb.WikiConfig != nil && kb.WikiConfig.RequireReview
 }
 
 // writeDedupCandidateGroup renders one new item together with its own

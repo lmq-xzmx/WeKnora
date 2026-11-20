@@ -79,7 +79,7 @@ func TestAutoFixDryRunDoesNotWrite(t *testing.T) {
 		},
 	}}
 	knowledgeSvc := &dryRunKnowledgeService{live: map[string]bool{}}
-	lint := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc)
+	lint := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc, nil)
 
 	// dry-run。
 	result, err := lint.AutoFix(ctx, kbID, &AutoFixOptions{DryRun: true})
@@ -137,12 +137,12 @@ func TestAutoFixDryRunAndRealRunProduceSamePlan(t *testing.T) {
 	knowledgeSvc := &dryRunKnowledgeService{live: map[string]bool{}}
 
 	// 先 dry-run（同一状态）。
-	lintDry := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc)
+	lintDry := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc, nil)
 	dry, err := lintDry.AutoFix(ctx, kbID, &AutoFixOptions{DryRun: true})
 	require.NoError(t, err)
 
 	// 再真跑（状态未被 dry-run 改动）。
-	lintReal := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc)
+	lintReal := NewWikiLintService(pageSvc, kbSvc, knowledgeSvc, nil)
 	real, err := lintReal.AutoFix(ctx, kbID, &AutoFixOptions{})
 	require.NoError(t, err)
 

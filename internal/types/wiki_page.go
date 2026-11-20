@@ -540,6 +540,19 @@ type WikiConfig struct {
 	SynthesisModelID string `yaml:"synthesis_model_id" json:"synthesis_model_id"`
 	// MaxPagesPerIngest limits pages created/updated per ingest operation (0 = no limit)
 	MaxPagesPerIngest int `yaml:"max_pages_per_ingest" json:"max_pages_per_ingest"`
+	// RequireReview holds freshly generated pages in 'draft' until a human
+	// publishes them.
+	//
+	// This is the human publication gate the design document assumes
+	// already exists (it does not — ingest auto-published every draft
+	// page, see wiki_ingest.go publishDraftPages). With the gate on, a
+	// page written by the pipeline stays invisible to readers until
+	// somebody approves it, which is what "unreviewed content must not
+	// reach the audience" actually means.
+	//
+	// Off by default: existing knowledge bases keep their current
+	// behaviour until they opt in.
+	RequireReview bool `yaml:"require_review" json:"require_review"`
 	// ExtractionGranularity controls how many candidate slugs Pass 0 extracts
 	// per document. Empty / unknown value is treated as WikiExtractionStandard.
 	ExtractionGranularity WikiExtractionGranularity `yaml:"extraction_granularity" json:"extraction_granularity,omitempty"`

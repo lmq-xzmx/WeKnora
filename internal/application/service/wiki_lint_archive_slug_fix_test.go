@@ -149,6 +149,7 @@ func TestAutoFixEmptyContentArchivesAndReleasesSlug(t *testing.T) {
 			},
 		}},
 		&dryRunKnowledgeService{live: map[string]bool{}},
+		nil, // no findings repository — this test exercises the fix path
 	)
 
 	result, err := lint.AutoFix(ctx, kbID, nil)
