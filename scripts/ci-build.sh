@@ -198,6 +198,30 @@ want() {
 # 复用旧代码可以，但必须把旧代码重新打成这个 SHA 的镜像。
 explicit() { [ -n "$REPOS_TO_BUILD" ] && want "$1"; }
 
+# retag_from_latest：把 registry 里的 :latest 重打成当前的 $TAG 推上去。
+#
+# 为什么必须有这一步（2026-11-20 实测踩到）：
+#   低频镜像（docreader / sandbox / mcp）按路径裁剪跳过 → registry 里
+#   **没有这个 commit SHA 的镜像**。而发布时生产机的 .env 钉在 commit SHA 上，
+#   `compose pull` 会按 SHA 拉每一个 compose 引用的镜像 —— 少一个就整台发布失败。
+#   ci-release.sh 因此会退回「补建」，在 ECS 上从零构建这三个镜像 → 构建失败，
+#   整条发布流水线挂掉（2026-11-20 的 v0.8.5 就是这样失败的）。
+#
+# 前提：本次变更文件列表里没有该仓库的相关路径 —— 即该仓库源码与 :latest
+# 代表的代码一致（:latest 是上一次构建/发布推的那份）。所以「复用旧代码」
+# 是安全的，只是必须把这个 SHA 的镜像补上。
+retag_from_latest() {
+  repo="$1"
+  if docker pull "$REG/$repo:latest" >/dev/null 2>&1; then
+    docker tag "$REG/$repo:latest" "$REG/$repo:$TAG"
+    docker push "$REG/$repo:$TAG" >/dev/null
+    echo "--- $repo：源码未变更，用 :latest 重打 $TAG（复用旧代码，补齐 SHA 镜像）"
+    return 0
+  fi
+  echo "!!! $repo 没有可复用的 :latest —— 该仓库本次必须真正构建"
+  return 1
+}
+
 # 核心镜像：每次都构建
 if want wechatopenai/weknora-app; then build_app; fi
 if want wechatopenai/weknora-ui; then build_ui; fi
@@ -208,7 +232,7 @@ if want wechatopenai/weknora-docreader \
         || changed_prefix "docreader/" || changed_file "docker/Dockerfile.docreader"; }; then
   build_docreader
 elif want wechatopenai/weknora-docreader; then
-  echo "--- 跳过 weknora-docreader（本次未变更相关文件）"
+  retag_from_latest wechatopenai/weknora-docreader || build_docreader
 fi
 
 if want wechatopenai/weknora-sandbox \
@@ -218,13 +242,13 @@ if want wechatopenai/weknora-sandbox \
         || changed_file "scripts/browserskill-release.json"; }; then
   build_sandbox
 elif want wechatopenai/weknora-sandbox; then
-  echo "--- 跳过 weknora-sandbox（本次未变更相关文件）"
+  retag_from_latest wechatopenai/weknora-sandbox || build_sandbox
 fi
 
 if want weknora-mcp && { explicit weknora-mcp || changed_prefix "mcp-server/"; }; then
   build_mcp
 elif want weknora-mcp; then
-  echo "--- 跳过 weknora-mcp（本次未变更相关文件）"
+  retag_from_latest weknora-mcp || build_mcp
 fi
 
 # ⚠️ weknora-odl-hybrid 故意**不自动构建**：
