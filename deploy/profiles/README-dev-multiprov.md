@@ -125,6 +125,45 @@ OIDC_AUTH_PROVIDERS_JSON='[
 > OIDC 开启时原本会把本地表单 `v-if` 掉，现改为「点『本地账号登录（开发机）』或走
 > /dev/login 才显示」，生产实例不受影响（生产仍是纯 OIDC）。
 
+### 生产 457 的双入口（金泰 + 中科矩，2026-11-20）
+
+**金泰是中科矩的客户**，两家用 457 上同一个 Casdoor 实例（3012）但各属各的组织，
+所以**只有 457 需要两个登录入口**；434（顶师堂）、881（兆云）各属各的组织，保持单入口。
+
+生产端用的是**「登录入口登记」机制**（2026-11-15 起的后端能力，与开发机的 env 方式不同）：
+
+| 项 | 生产 457 | 开发机 |
+|---|---|---|
+| 配置载体 | 文件 `/data/WeKnora/oidc/oidc_providers.json`（0600，属主 appuser） | env `OIDC_AUTH_PROVIDERS_JSON`（在 `deploy/profiles/multiprov.local.env`） |
+| 生效方式 | **保存即生效，不用重启**（每次请求现读文件） | 改 profile → 重启后端 |
+| 容器路径 | `/app/data/oidc_providers.json`（compose `- ./oidc:/app/data` 目录挂载） | — |
+| 现有条目 | `jingtai`（金泰账号）、`zkju`（中科矩账号） | `zkju` / `edu` / `zhaoyun` |
+
+```json
+[
+  { "id": "jingtai", "display_name": "金泰账号",
+    "issuer_url": "http://36.212.140.68:3012",
+    "client_id": "bf2b896c2993b7171ecb", "client_secret": "…" },
+  { "id": "zkju", "display_name": "中科矩账号",
+    "issuer_url": "http://36.212.140.68:3012",
+    "client_id": "56b8c58e288dc7fdb6fa", "client_secret": "…" }
+]
+```
+
+**三个必须记住的坑**：
+
+1. **只登记新入口会造成 P0 回归**：前端 `Login.vue` 的 `oidcButtons` 在 `providers` 非空时
+   **只渲染 providers 里的按钮** → 单 provider 的默认按钮整块消失 → 老用户没法登录。
+   **新增入口必须把原有那条一起登记。**
+2. **issuer_url 必须写浏览器可达的公网地址**（`http://36.212.140.68:3012`）：
+   登记条目给了自己的 issuer 就不继承单 provider 的显式端点；旧配置里的
+   `localhost:5011` 是容器内地址，浏览器打不开。
+3. **Casdoor 里只有 `built-in` 组织的用户能新建组织**（`IsGlobalAdmin` 即 `owner == "built-in"`）；
+   其他组织的管理员点「添加组织」会报「未授权的操作」——**那是 Casdoor 的报错，不是 WeKnora 的**。
+
+Casdoor 侧本批新增：`jingtai`（金泰）组织 + `app-jingtai` 应用 + `admin` / `jingtai01` 两个账号
+（员工首次登录强制改密；初始口令在 macOS 钥匙串 service `casdoor-jingtai01`）。
+
 ### Casdoor 应用登记（已改）
 
 | Casdoor | 应用 | 改了什么 |
