@@ -181,6 +181,11 @@
                 stats.pending_issues
             }) }}</span>
           </div>
+          <!-- 结构体检台账（lint findings）+ 待发布草稿 -->
+          <div class="wiki-global-issues-status" @click="showHealthDrawer = true">
+            <t-icon name="root-list" style="color: var(--td-brand-color);" />
+            <span class="queue-text">结构体检</span>
+          </div>
           <t-input v-model="searchQuery" :placeholder="$t('knowledgeEditor.wikiBrowser.searchPlaceholder')" clearable
             @enter="doSearch" @clear="searchResults = null">
             <template #prefixIcon><t-icon name="search" /></template>
@@ -669,6 +674,11 @@
     </Teleport>
 
     <!-- Global Issues Drawer -->
+    <t-drawer v-model:visible="showHealthDrawer" header="结构体检与待发布草稿" size="560px" :footer="false"
+      class="wiki-health-drawer">
+      <WikiHealthPanel v-if="showHealthDrawer" :knowledge-base-id="props.knowledgeBaseId" />
+    </t-drawer>
+
     <t-drawer v-model:visible="showGlobalIssuesDrawer" :header="$t('knowledgeEditor.wikiBrowser.globalIssuesTitle')"
       size="480px" :footer="false" class="wiki-global-issues-drawer">
       <div class="wiki-issue-popup-list">
@@ -804,6 +814,7 @@ import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess'
 import picturePreview from '@/components/picture-preview.vue'
 import WikiFolderActions from './WikiFolderActions.vue'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
+import WikiHealthPanel from './WikiHealthPanel.vue'
 import {
   expandedWikiDirectoryPaths,
   expandWikiDirectoryPath,
@@ -980,6 +991,8 @@ const pageIssues = ref<WikiPageIssue[]>([])
 const showIssuesBox = ref(false)
 const showFixDrawer = ref(false)
 const showGlobalIssuesDrawer = ref(false)
+/** 结构体检台账 + 待发布草稿抽屉（P1-2b / P1-5）。 */
+const showHealthDrawer = ref(false)
 const globalIssues = ref<WikiPageIssue[]>([])
 const currentFixSessionId = ref('')
 const stats = ref<WikiStats | null>(null)

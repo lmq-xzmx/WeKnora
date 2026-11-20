@@ -1061,7 +1061,20 @@ func (h *WikiPageHandler) Lint(c *gin.Context) {
 	// Manual runs feed the ledger too: the operator who clicks "lint"
 	// wants the result to stick, not to evaporate. The scheduled scanner
 	// and the manual one share the same idempotent write path.
-	report, err := h.lintService.RunLintAndPersist(c.Request.Context(), kbID)
+	//
+	// depth=shallow|deep — default shallow.
+	//
+	// The default is shallow because of the measurement: on a 5,371-page
+	// wiki the shallow scan takes ~1.3s while the deep one (which adds
+	// the O(N×M) missing_cross_ref check) takes ~100s and reports 49,209
+	// findings — nine per page, all info-level and not auto-fixable.
+	// Extrapolated to a 40k-page KB, the deep scan is ~12 minutes: a
+	// synchronous HTTP call that would simply time out.
+	opts := service.ShallowLintOptions()
+	if strings.EqualFold(c.Query("depth"), "deep") {
+		opts = service.DeepLintOptions()
+	}
+	report, err := h.lintService.RunLintAndPersistWithOptions(c.Request.Context(), kbID, opts)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

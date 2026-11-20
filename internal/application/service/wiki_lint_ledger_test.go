@@ -215,3 +215,49 @@ func TestLintLedgerSummaryCountsOpenByType(t *testing.T) {
 	require.Equal(t, int64(2), summary.ByType[string(LintIssueBrokenLink)])
 	require.Equal(t, int64(1), summary.ByType[string(LintIssueEmptyContent)])
 }
+
+// TestLintLedgerSkipsInfoSeverity 断言 info 级问题不进台账。
+//
+// 实测依据（开发机 E2E，5,371 页的镜像库）：missing_cross_ref 一次深扫
+// 产出 49,209 条（平均每页 9 条），而真正要处理的问题只有 712 条。
+// 全部入账会把台账淹掉，而且 info 级既不可自动修复、也没人真的会逐条
+// 补链接 —— 它只该出现在 lint report 里。
+func TestLintLedgerSkipsInfoSeverity(t *testing.T) {
+	repo, _ := newLintFindingTestRepo(t)
+	ctx := context.Background()
+
+	// 一个 warning（进台账）+ 一个 info（不进台账）。
+	warn := finding(string(LintIssueEmptyContent), "entity/a", "")
+	warn.Severity = string(SeverityWarning)
+	info := finding(string(LintIssueMissingCrossRef), "entity/b", "entity/c")
+	info.Severity = string(SeverityInfo)
+
+	inserted, _, err := repo.UpsertFindings(ctx, []*types.WikiLintFinding{warn, info})
+	require.NoError(t, err)
+	require.Equal(t, 2, inserted, "仓储层本身不做严重度过滤")
+
+	// 过滤发生在服务层 —— 这里直接验证服务的过滤规则。
+	ledgered := make([]*types.WikiLintFinding, 0, 2)
+	for _, f := range []*types.WikiLintFinding{warn, info} {
+		if lintLedgerSeverities[WikiLintIssueSeverity(f.Severity)] {
+			ledgered = append(ledgered, f)
+		}
+	}
+	require.Len(t, ledgered, 1)
+	require.Equal(t, string(LintIssueEmptyContent), ledgered[0].IssueType)
+}
+
+// TestLintLedgerTypesExcludeCrossRef 断言台账的关闭范围不含
+// missing_cross_ref。
+func TestLintLedgerTypesExcludeCrossRef(t *testing.T) {
+	deep := DeepLintOptions()
+	require.Contains(t, deep.CheckedTypes(), string(LintIssueMissingCrossRef),
+		"深扫要检查 missing_cross_ref")
+	require.NotContains(t, deep.LedgerTypes(), string(LintIssueMissingCrossRef),
+		"但台账不收 missing_cross_ref")
+
+	shallow := ShallowLintOptions()
+	require.NotContains(t, shallow.CheckedTypes(), string(LintIssueMissingCrossRef))
+	require.NotContains(t, shallow.LedgerTypes(), string(LintIssueMissingCrossRef))
+	require.Contains(t, shallow.LedgerTypes(), string(LintIssueBrokenLink))
+}

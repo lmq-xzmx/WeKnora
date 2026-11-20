@@ -1,0 +1,292 @@
+<template>
+  <div class="wiki-health-panel">
+    <!-- 概览 -->
+    <div class="health-summary">
+      <div class="health-summary-head">
+        <span class="health-total">{{ summary?.total ?? 0 }}</span>
+        <span class="health-total-label">{{ T.issuesFound }}</span>
+        <div class="health-actions">
+          <t-button size="small" variant="outline" :loading="linting" @click="runLint('shallow')">
+            {{ T.runLint }}
+          </t-button>
+          <t-tooltip :content="T.runLintDeepHint">
+            <t-button size="small" variant="text" :loading="linting" @click="runLint('deep')">
+              {{ T.runLintDeep }}
+            </t-button>
+          </t-tooltip>
+          <t-button size="small" variant="outline" :loading="publishing" @click="publishAll">
+            {{ T.publishAllDrafts }}
+          </t-button>
+        </div>
+      </div>
+      <div v-if="summary && Object.keys(summary.by_type || {}).length" class="health-by-type">
+        <t-tag
+          v-for="(count, type) in summary.by_type"
+          :key="type"
+          size="small"
+          variant="light"
+          :theme="type === 'broken_link' || type === 'stale_ref' ? 'danger' : 'warning'"
+          class="health-type-tag"
+        >
+          {{ typeLabel(String(type)) }} · {{ count }}
+        </t-tag>
+      </div>
+    </div>
+
+    <!-- 草稿待发布 -->
+    <div v-if="draftPages.length" class="health-drafts">
+      <div class="health-section-title">
+        {{ T.draftPages }} ({{ draftPages.length }})
+      </div>
+      <div v-for="page in draftPages" :key="page.slug" class="health-draft-row">
+        <t-tooltip :content="page.title || page.slug">
+          <span class="health-draft-slug">{{ page.slug }}</span>
+        </t-tooltip>
+        <t-button size="small" variant="text" @click="publishOne(page.slug)">{{ T.publish }}</t-button>
+      </div>
+    </div>
+
+    <!-- 问题清单 -->
+    <t-loading v-if="loading" size="small" class="health-loading" />
+    <div v-else-if="!findings.length" class="health-empty">{{ T.noIssues }}</div>
+    <div v-else class="health-list">
+      <div v-for="f in findings" :key="f.fingerprint" class="health-item">
+        <div class="health-item-head">
+          <t-tag size="small" variant="light" :theme="f.severity === 'error' ? 'danger' : 'warning'">
+            {{ typeLabel(f.issue_type) }}
+          </t-tag>
+          <span class="health-item-slug">{{ f.slug }}</span>
+          <span v-if="f.target_slug" class="health-item-target">→ {{ f.target_slug }}</span>
+        </div>
+        <div class="health-item-desc">{{ f.description }}</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue'
+import { MessagePlugin } from 'tdesign-vue-next'
+import {
+  getWikiLintFindingSummary,
+  listWikiLintFindings,
+  publishAllWikiDraftPages,
+  publishWikiPage,
+  runWikiLint,
+  type WikiLintFinding,
+  type WikiLintFindingSummary,
+} from '@/api/knowledge-base'
+import { listWikiPages } from '@/api/knowledge-base'
+
+/**
+ * Wiki 健康面板（台账 + 发布闸门）。
+ *
+ * 这个组件自带文案，不走全局 i18n —— 开发机上另有会话正在改五个语言包，
+ * 同一文件并发改动会互相踩。集中在这里也便于后续统一迁回 i18n。
+ */
+const props = defineProps<{ knowledgeBaseId: string }>()
+
+const T = {
+  issuesFound: '个待处理问题',
+  runLint: '体检',
+  runLintDeep: '深度体检',
+  runLintDeepHint: '深度体检会额外跑交叉引用检查，耗时约为普通体检的 80 倍，仅在需要全量报告时使用。',
+  publishAllDrafts: '发布全部草稿',
+  publish: '发布',
+  draftPages: '待发布草稿页',
+  noIssues: '没有待处理的问题',
+  typeLabels: {
+    broken_link: '断链',
+    stale_ref: '失效引用',
+    empty_content: '空页面',
+    orphan_page: '孤儿页',
+    missing_cross_ref: '缺交叉引用',
+  } as Record<string, string>,
+}
+
+const summary = ref<WikiLintFindingSummary | null>(null)
+const findings = ref<WikiLintFinding[]>([])
+const draftPages = ref<{ slug: string; title: string }[]>([])
+const loading = ref(false)
+const linting = ref(false)
+const publishing = ref(false)
+
+const typeLabel = (t: string) => T.typeLabels[t] || t
+
+async function refresh() {
+  loading.value = true
+  try {
+    const [sum, list, pages] = await Promise.all([
+      getWikiLintFindingSummary(props.knowledgeBaseId),
+      listWikiLintFindings(props.knowledgeBaseId, { status: 'open', limit: 100 }),
+      listWikiPages(props.knowledgeBaseId, { page: 1, page_size: 200 }),
+    ])
+    summary.value = sum
+    findings.value = list.items || []
+    const items = (pages as any)?.data?.items || (pages as any)?.items || []
+    draftPages.value = items
+      .filter((p: any) => p.status === 'draft')
+      .map((p: any) => ({ slug: p.slug, title: p.title || '' }))
+  } catch (e) {
+    console.error('[wiki-health] refresh failed', e)
+  } finally {
+    loading.value = false
+  }
+}
+
+async function runLint(depth: 'shallow' | 'deep') {
+  linting.value = true
+  try {
+    const report: any = await runWikiLint(props.knowledgeBaseId, depth)
+    MessagePlugin.success(
+      `${T.runLint}：${report?.issues?.length ?? 0} 个问题，健康分 ${report?.health_score ?? 0}`,
+    )
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.runLint}失败`)
+    console.error('[wiki-health] lint failed', e)
+  } finally {
+    linting.value = false
+  }
+}
+
+async function publishOne(slug: string) {
+  try {
+    await publishWikiPage(props.knowledgeBaseId, slug)
+    MessagePlugin.success(`${T.publish}：${slug}`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.publish}失败`)
+    console.error('[wiki-health] publish failed', e)
+  }
+}
+
+async function publishAll() {
+  publishing.value = true
+  try {
+    const res: any = await publishAllWikiDraftPages(props.knowledgeBaseId)
+    MessagePlugin.success(`${T.publishAllDrafts}：${res?.published ?? 0} 页`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.publishAllDrafts}失败`)
+    console.error('[wiki-health] publish-all failed', e)
+  } finally {
+    publishing.value = false
+  }
+}
+
+onMounted(refresh)
+
+defineExpose({ refresh })
+</script>
+
+<style scoped>
+.wiki-health-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.health-summary-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.health-total {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--td-text-color-primary);
+}
+
+.health-total-label {
+  color: var(--td-text-color-secondary);
+  font-size: 13px;
+  margin-right: auto;
+}
+
+.health-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.health-by-type {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.health-drafts {
+  border: 1px solid var(--td-component-border);
+  border-radius: var(--td-radius-medium);
+  padding: 10px 12px;
+}
+
+.health-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: var(--td-text-color-primary);
+}
+
+.health-draft-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.health-draft-slug,
+.health-item-slug {
+  font-family: var(--td-font-family-medium, monospace);
+  font-size: 12px;
+  color: var(--td-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-item-target {
+  font-size: 12px;
+  color: var(--td-text-color-placeholder);
+  font-family: monospace;
+}
+
+.health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.health-item {
+  border-left: 3px solid var(--td-warning-color);
+  padding: 6px 10px;
+  background: var(--td-bg-color-secondary);
+  border-radius: var(--td-radius-small);
+}
+
+.health-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.health-item-desc {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  line-height: 1.5;
+}
+
+.health-empty,
+.health-loading {
+  color: var(--td-text-color-placeholder);
+  font-size: 13px;
+  padding: 12px 0;
+}
+</style>

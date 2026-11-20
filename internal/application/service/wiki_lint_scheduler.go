@@ -2,6 +2,9 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +46,15 @@ const (
 	// lintWeeklyPageThreshold 以下页数的库每周扫一次。
 	lintWeeklyPageThreshold = 100000
 )
+
+// wikiLintSchedulerEnabled reports whether the periodic lint scan runs.
+func wikiLintSchedulerEnabled() bool {
+	v := strings.TrimSpace(os.Getenv("WEKNORA_WIKI_LINT_SCHEDULER_ENABLED"))
+	if v == "" {
+		return true
+	}
+	return !strings.EqualFold(v, "false") && v != "0"
+}
 
 // lintCadenceForPages 按库的页数决定扫描周期。
 //
@@ -101,16 +113,29 @@ func (s *WikiLintScheduler) Start(ctx context.Context) error {
 	if s.started {
 		return nil
 	}
+	// 开关：与 housekeeping 同一套约定（WEKNORA_HOUSEKEEPING_ENABLED）。
+	// 开发机上常同时跑着旧实例与新实例，关掉它可以避免两个实例扫同一个库。
+	if !wikiLintSchedulerEnabled() {
+		logger.Infof(ctx, "[WikiLint] disabled via WEKNORA_WIKI_LINT_SCHEDULER_ENABLED=false")
+		return nil
+	}
 	// 每小时醒一次，决定哪些库到期了。用「小时」而不是「分钟」是因为
 	// 最短的周期也是每天 —— 每分钟醒一次只是白跑。
-	if _, err := s.cron.AddFunc("0 0 * * * *", func() {
+	//
+	// 唤醒频率可用 WEKNORA_WIKI_LINT_TICK 覆盖（cron 表达式）：开发机上
+	// 想几分钟内看到一轮扫描时用它把它调快，生产保持默认。
+	tick := strings.TrimSpace(os.Getenv("WEKNORA_WIKI_LINT_TICK"))
+	if tick == "" {
+		tick = "0 0 * * * *"
+	}
+	if _, err := s.cron.AddFunc(tick, func() {
 		s.runDue(context.Background())
 	}); err != nil {
-		return err
+		return fmt.Errorf("register wiki lint tick %q: %w", tick, err)
 	}
 	s.cron.Start()
 	s.started = true
-	logger.Infof(ctx, "[WikiLint] scheduler started with hourly tick")
+	logger.Infof(ctx, "[WikiLint] scheduler started (tick=%s)", tick)
 	return nil
 }
 

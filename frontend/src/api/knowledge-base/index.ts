@@ -120,6 +120,11 @@ export function createKnowledgeBase(data: {
     extraction_granularity?: 'focused' | 'standard' | 'exhaustive';
     content_instructions?: string;
     extraction_instructions?: string;
+    /**
+     * Hold freshly generated pages in 'draft' until a human publishes them.
+     * Off by default — existing knowledge bases keep auto-publishing.
+     */
+    require_review?: boolean;
   };
   indexing_strategy?: {
     vector_enabled: boolean;
@@ -152,6 +157,8 @@ export function updateKnowledgeBase(id: string, data: {
       extraction_granularity?: 'focused' | 'standard' | 'exhaustive';
       content_instructions?: string;
       extraction_instructions?: string;
+      /** Hold freshly generated pages in 'draft' until a human publishes them. */
+      require_review?: boolean;
     };
     auto_tag_config?: { enabled: boolean; model_id?: string; max_tags?: number; skip_if_tagged?: boolean };
     profile_config?: KnowledgeBaseProfileConfig;
@@ -689,4 +696,87 @@ export function batchReparseKnowledge(kbId: string, ids: string[], processConfig
     ids,
     process_config: processConfig,
   });
+}
+
+
+// ---------------------------------------------------------------------------
+// Wiki lint findings ledger (P1-2b) + human publication gate (P1-5)
+// ---------------------------------------------------------------------------
+
+export type WikiLintIssueType =
+  | 'orphan_page'
+  | 'broken_link'
+  | 'stale_ref'
+  | 'missing_cross_ref'
+  | 'empty_content';
+
+export interface WikiLintFinding {
+  id: string;
+  knowledge_base_id: string;
+  page_id: string;
+  slug: string;
+  target_slug: string;
+  issue_type: WikiLintIssueType;
+  severity: 'error' | 'warning' | 'info';
+  status: 'open' | 'resolved' | 'ignored';
+  description: string;
+  auto_fixable: boolean;
+  fingerprint: string;
+  first_seen_at: string;
+  last_seen_at: string;
+}
+
+export interface WikiLintFindingList {
+  items: WikiLintFinding[];
+  total: number;
+}
+
+export interface WikiLintFindingSummary {
+  knowledge_base_id: string;
+  total: number;
+  by_type: Record<string, number>;
+  by_severity: Record<string, number>;
+}
+
+export function listWikiLintFindings(
+  kbId: string,
+  params?: { issue_type?: string; status?: string; limit?: number },
+) {
+  const query = new URLSearchParams();
+  if (params?.issue_type) query.set('issue_type', params.issue_type);
+  if (params?.status) query.set('status', params.status);
+  if (params?.limit) query.set('limit', String(params.limit));
+  const qs = query.toString();
+  return get(
+    `/api/v1/knowledgebase/${kbId}/wiki/findings${qs ? `?${qs}` : ''}`,
+  ) as Promise<WikiLintFindingList>;
+}
+
+export function getWikiLintFindingSummary(kbId: string) {
+  return get(
+    `/api/v1/knowledgebase/${kbId}/wiki/findings/summary`,
+  ) as Promise<WikiLintFindingSummary>;
+}
+
+/** Run a lint pass. depth=deep adds the O(NxM) cross-reference check (slow). */
+export function runWikiLint(kbId: string, depth?: 'shallow' | 'deep') {
+  const qs = depth ? `?depth=${depth}` : '';
+  return get(`/api/v1/knowledgebase/${kbId}/wiki/lint${qs}`);
+}
+
+/**
+ * Publish one draft page.
+ *
+ * The slug goes in the query, not the path: wiki slugs contain slashes
+ * ("summary/<id>") and the API cannot express that as a path segment.
+ */
+export function publishWikiPage(kbId: string, slug: string) {
+  return post(
+    `/api/v1/knowledgebase/${kbId}/wiki/publish?slug=${encodeURIComponent(slug)}`,
+  );
+}
+
+/** Publish every draft page of the knowledge base. */
+export function publishAllWikiDraftPages(kbId: string) {
+  return post(`/api/v1/knowledgebase/${kbId}/wiki/publish-all`);
 }

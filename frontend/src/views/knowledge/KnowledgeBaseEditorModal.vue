@@ -102,6 +102,16 @@
               <p class="form-tip granularity-hint">{{ granularityHint }}</p>
             </div>
 
+            <!-- 人工发布闸门（P1-5） -->
+            <div v-if="!isFAQ && formData.indexingStrategy.wikiEnabled" class="form-item">
+              <label class="form-label">需人工审核后发布</label>
+              <p class="form-tip">
+                开启后，Wiki 管道生成的新页面会停留在「草稿」，需要人工确认后才会对读者可见。
+                关闭时保持原有行为：生成即发布。
+              </p>
+              <t-switch v-model="formData.wikiConfig.requireReview" />
+            </div>
+
             <div v-if="!isFAQ && formData.indexingStrategy.wikiEnabled" class="form-item">
               <label class="form-label">{{ $t('knowledgeEditor.wiki.contentInstructionsLabel') }}</label>
               <p class="form-tip">{{ $t('knowledgeEditor.wiki.contentInstructionsTip') }}</p>
@@ -846,6 +856,7 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
     wikiConfig: {
       synthesisModelId: '',
       maxPagesPerIngest: 0,
+      requireReview: false,
       extractionGranularity: 'standard' as 'focused' | 'standard' | 'exhaustive',
       contentInstructions: '',
       extractionInstructions: '',
@@ -993,6 +1004,7 @@ const loadKBData = async (
       wikiConfig: {
         synthesisModelId: kb.wiki_config?.synthesis_model_id || '',
         maxPagesPerIngest: kb.wiki_config?.max_pages_per_ingest || 0,
+        requireReview: kb.wiki_config?.require_review || false,
         extractionGranularity: (
           kb.wiki_config?.extraction_granularity === 'focused' ||
           kb.wiki_config?.extraction_granularity === 'exhaustive'
@@ -1403,6 +1415,7 @@ const buildSubmitData = () => {
     data.wiki_config = {
       synthesis_model_id: formData.value.modelConfig?.wikiSynthesisModelId || '',
       max_pages_per_ingest: formData.value.wikiConfig?.maxPagesPerIngest || 0,
+      require_review: formData.value.wikiConfig?.requireReview || false,
       extraction_granularity: formData.value.wikiConfig?.extractionGranularity || 'standard',
       content_instructions: formData.value.wikiConfig?.contentInstructions || '',
       extraction_instructions: formData.value.wikiConfig?.extractionInstructions || '',

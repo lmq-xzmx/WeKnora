@@ -79,6 +79,42 @@ type WikiLintOptions struct {
 	SkipMissingCrossRef bool
 }
 
+// LedgerTypes returns the issue types that go into the findings ledger.
+//
+// It is CheckedTypes minus the issue types whose findings are NOT
+// persisted (see lintLedgerSeverities). The ledger uses it to decide
+// which open findings may be closed by this pass — closing the findings
+// of a type that was not checked would silently forget real problems.
+//
+// missing_cross_ref is excluded on purpose: it is info-level and not
+// auto-fixable, and the dev-machine measurement on a 5,371-page wiki
+// produced **49,209** of them (≈9 per page) in one pass — the ledger
+// would drown the 712 actionable findings. It stays in the lint report
+// (where a human asked for it) and out of the ledger (where it would
+// only be noise).
+func (o WikiLintOptions) LedgerTypes() []string {
+	checked := o.CheckedTypes()
+	out := make([]string, 0, len(checked))
+	for _, t := range checked {
+		if t == string(LintIssueMissingCrossRef) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// lintLedgerSeverities are the severities that go into the findings
+// ledger.
+//
+// Everything actionable is error or warning. The only info-level check
+// is missing_cross_ref, which is neither auto-fixable nor rare (see
+// LedgerTypes for the measurement), so it is reported but not ledgered.
+var lintLedgerSeverities = map[WikiLintIssueSeverity]bool{
+	SeverityError:   true,
+	SeverityWarning: true,
+}
+
 // CheckedTypes returns the issue types a pass with these options
 // evaluates. The ledger uses it to decide which open findings may be
 // closed by this pass — closing the findings of a type that was not
@@ -463,7 +499,13 @@ func (s *WikiLintService) RunLintAndPersistWithOptions(
 		return report, nil
 	}
 
-	findings := lintIssuesToFindings(ctx, kbID, report.Issues)
+	allFindings := lintIssuesToFindings(ctx, kbID, report.Issues)
+	findings := make([]*types.WikiLintFinding, 0, len(allFindings))
+	for _, f := range allFindings {
+		if lintLedgerSeverities[WikiLintIssueSeverity(f.Severity)] {
+			findings = append(findings, f)
+		}
+	}
 	fingerprints := make([]string, 0, len(findings))
 	for _, f := range findings {
 		fingerprints = append(fingerprints, f.Fingerprint)
@@ -475,14 +517,14 @@ func (s *WikiLintService) RunLintAndPersistWithOptions(
 	}
 
 	closed, err := s.findingRepo.ResolveMissing(
-		ctx, kbID, report.CheckedTypes, fingerprints, time.Now())
+		ctx, kbID, opts.LedgerTypes(), fingerprints, time.Now())
 	if err != nil {
 		return report, fmt.Errorf("resolve stale lint findings: %w", err)
 	}
 
 	logger.Infof(ctx,
-		"wiki lint ledger: KB %s — %d findings (%d new, %d refreshed, %d closed)",
-		kbID, len(findings), inserted, refreshed, closed)
+		"wiki lint ledger: KB %s — %d findings (%d new, %d refreshed, %d closed); %d not ledgered (info-level)",
+		kbID, len(findings), inserted, refreshed, closed, len(allFindings)-len(findings))
 	return report, nil
 }
 
@@ -590,12 +632,19 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 		effective = *opts
 	}
 
+	// AutoFix always runs the SHALLOW scan.
+	//
+	// The one check the deep scan adds (missing_cross_ref) is info-level
+	// and not auto-fixable, so the deep scan buys AutoFix nothing while
+	// costing ~78× the time (measured on a 5,371-page wiki: 1.3s vs
+	// 100s). Everything AutoFix can act on — broken_link, empty_content,
+	// stale_ref — is in the shallow set.
 	var report *WikiLintReport
 	var err error
 	if effective.DryRun {
-		report, err = s.RunLintWithOptions(ctx, kbID, DeepLintOptions())
+		report, err = s.RunLintWithOptions(ctx, kbID, ShallowLintOptions())
 	} else {
-		report, err = s.RunLintAndPersistWithOptions(ctx, kbID, DeepLintOptions())
+		report, err = s.RunLintAndPersistWithOptions(ctx, kbID, ShallowLintOptions())
 	}
 	if err != nil {
 		return nil, err
