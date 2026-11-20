@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -2355,7 +2356,7 @@ func (s *knowledgeService) generateQuestionsWithContext(ctx context.Context,
 		line = strings.TrimLeft(line, "0123456789.-*) ")
 		line = strings.TrimSpace(line)
 		if line != "" && len(line) > 5 {
-			questions = append(questions, line)
+			questions = append(questions, decodeLLMJSONEscapes(line))
 			if len(questions) >= questionCount {
 				break
 			}
@@ -2363,6 +2364,39 @@ func (s *knowledgeService) generateQuestionsWithContext(ctx context.Context,
 	}
 
 	return questions, nil
+}
+
+// decodeLLMJSONEscapes restores text that a model returned in JSON-escaped
+// form.
+//
+// Symptom it fixes: a suggested question showed up as
+// "\u73b0\u4ee3\u6587..." instead of "现代文...". The model emitted the
+// question as a JSON string body (non-ASCII escaped) while the prompt asked
+// for plain lines; the line-based parser kept the escapes verbatim, so they
+// were written to the chunk metadata AND indexed into the vector store as
+// retrieval aliases — the question was unsearchable and unreadable.
+//
+// Only \uXXXX sequences are decoded. Other backslash sequences are left
+// alone on purpose: a question may legitimately contain a backslash
+// (a Windows path, a regex), and rewriting it would be its own corruption.
+func decodeLLMJSONEscapes(s string) string {
+	if !strings.Contains(s, "\\u") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); {
+		if s[i] == '\\' && i+5 < len(s) && s[i+1] == 'u' {
+			if v, err := strconv.ParseUint(s[i+2:i+6], 16, 32); err == nil {
+				b.WriteRune(rune(v))
+				i += 6
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
 }
 
 // RegenerateChunkQuestions synchronously refreshes Doc2Query-style auxiliary

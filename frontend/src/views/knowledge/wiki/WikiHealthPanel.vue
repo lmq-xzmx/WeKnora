@@ -46,6 +46,21 @@
       </div>
     </div>
 
+    <!-- 过期页（P2-1/P2-3）：源文档变了但页面没跟上 -->
+    <div v-if="stalePages.length" class="health-drafts">
+      <div class="health-section-title">
+        {{ T.stalePages }} ({{ stalePages.length }})
+      </div>
+      <div v-for="page in stalePages" :key="page.slug" class="health-draft-row">
+        <t-tooltip :content="page.title || page.slug">
+          <span class="health-draft-slug">{{ page.slug }}</span>
+        </t-tooltip>
+        <t-button size="small" variant="text" @click="clearStale(page.slug)">
+          {{ T.clearStale }}
+        </t-button>
+      </div>
+    </div>
+
     <!-- 问题清单 -->
     <t-loading v-if="loading" size="small" class="health-loading" />
     <div v-else-if="!findings.length" class="health-empty">{{ T.noIssues }}</div>
@@ -69,14 +84,16 @@ import { computed, onMounted, ref } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   getWikiLintFindingSummary,
+  listStaleWikiPages,
   listWikiLintFindings,
   publishAllWikiDraftPages,
   publishWikiPage,
   runWikiLint,
+  setWikiPageStale,
   type WikiLintFinding,
   type WikiLintFindingSummary,
 } from '@/api/knowledge-base'
-import { listWikiPages } from '@/api/knowledge-base'
+import { listWikiPages } from '@/api/wiki'
 
 /**
  * Wiki 健康面板（台账 + 发布闸门）。
@@ -94,6 +111,8 @@ const T = {
   publishAllDrafts: '发布全部草稿',
   publish: '发布',
   draftPages: '待发布草稿页',
+  stalePages: '可能已过期的页',
+  clearStale: '撤销过期标记',
   noIssues: '没有待处理的问题',
   typeLabels: {
     broken_link: '断链',
@@ -107,6 +126,7 @@ const T = {
 const summary = ref<WikiLintFindingSummary | null>(null)
 const findings = ref<WikiLintFinding[]>([])
 const draftPages = ref<{ slug: string; title: string }[]>([])
+const stalePages = ref<{ slug: string; title: string }[]>([])
 const loading = ref(false)
 const linting = ref(false)
 const publishing = ref(false)
@@ -116,13 +136,15 @@ const typeLabel = (t: string) => T.typeLabels[t] || t
 async function refresh() {
   loading.value = true
   try {
-    const [sum, list, pages] = await Promise.all([
+    const [sum, list, pages, stale] = await Promise.all([
       getWikiLintFindingSummary(props.knowledgeBaseId),
       listWikiLintFindings(props.knowledgeBaseId, { status: 'open', limit: 100 }),
       listWikiPages(props.knowledgeBaseId, { page: 1, page_size: 200 }),
+      listStaleWikiPages(props.knowledgeBaseId, 100),
     ])
     summary.value = sum
     findings.value = list.items || []
+    stalePages.value = (stale as any[]) || []
     const items = (pages as any)?.data?.items || (pages as any)?.items || []
     draftPages.value = items
       .filter((p: any) => p.status === 'draft')
@@ -172,6 +194,17 @@ async function publishAll() {
     console.error('[wiki-health] publish-all failed', e)
   } finally {
     publishing.value = false
+  }
+}
+
+async function clearStale(slug: string) {
+  try {
+    await setWikiPageStale(props.knowledgeBaseId, slug, false)
+    MessagePlugin.success(`${T.clearStale}：${slug}`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.clearStale}失败`)
+    console.error('[wiki-health] clear stale failed', e)
   }
 }
 
