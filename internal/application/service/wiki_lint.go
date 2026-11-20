@@ -414,7 +414,7 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 			}
 
 		case LintIssueEmptyContent:
-			// Archive pages with very little content instead of deleting
+			// Archive pages with very little content instead of deleting.
 			page, err := s.wikiService.GetPageBySlug(ctx, kbID, issue.PageSlug)
 			if err != nil {
 				continue
@@ -426,11 +426,13 @@ func (s *WikiLintService) AutoFix(ctx context.Context, kbID string, opts *AutoFi
 			if effective.DryRun {
 				result.Planned++
 				result.Actions = append(result.Actions,
-					fmt.Sprintf("would archive empty page %s", issue.PageSlug))
+					fmt.Sprintf("would archive empty page %s (slug released, history kept)", issue.PageSlug))
 				continue
 			}
-			page.Status = types.WikiPageStatusArchived
-			if _, err := s.wikiService.UpdatePage(ctx, page); err == nil {
+			// ArchivePage (not a plain status='archived' write) — the slug
+			// must be released, otherwise re-ingesting the source document
+			// collides with the partial unique index on (kb_id, slug).
+			if err := s.wikiService.ArchivePage(ctx, kbID, issue.PageSlug); err == nil {
 				fixed++
 			}
 

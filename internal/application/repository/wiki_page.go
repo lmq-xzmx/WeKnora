@@ -1232,6 +1232,38 @@ func (r *wikiPageRepository) Delete(ctx context.Context, kbID string, slug strin
 	return nil
 }
 
+// Archive soft-deletes a wiki page and records status='archived' on the row.
+//
+// The status column alone is NOT enough: the (knowledge_base_id, slug)
+// unique index is partial (`WHERE deleted_at IS NULL`), so a page that is
+// only marked archived keeps occupying its slug. Wiki slugs are
+// content-derived and deterministic (summary/<knowledgeID>), so re-ingesting
+// the source document necessarily rebuilds the same slug and then collides
+// with `duplicate key`. Writing deleted_at as well releases the slug and
+// takes the page out of every read path (GORM filters deleted_at IS NULL
+// automatically), while status='archived' stays readable for a human
+// inspecting the table.
+//
+// GORM's soft-delete UPDATE clause would blank deleted_at on a plain
+// Updates() call, so the two columns are written in one explicit statement.
+func (r *wikiPageRepository) Archive(ctx context.Context, kbID string, slug string) error {
+	result := r.db.WithContext(ctx).
+		Model(&types.WikiPage{}).
+		Where("knowledge_base_id = ? AND slug = ? AND deleted_at IS NULL", kbID, slug).
+		Updates(map[string]interface{}{
+			"status":     types.WikiPageStatusArchived,
+			"deleted_at": time.Now(),
+			"updated_at": time.Now(),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrWikiPageNotFound
+	}
+	return nil
+}
+
 // DeleteByID soft-deletes a wiki page by ID
 func (r *wikiPageRepository) DeleteByID(ctx context.Context, id string) error {
 	result := r.db.WithContext(ctx).

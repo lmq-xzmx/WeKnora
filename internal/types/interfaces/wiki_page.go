@@ -55,6 +55,17 @@ type WikiPageService interface {
 	// DeletePage soft-deletes a wiki page and removes its chunk sync.
 	DeletePage(ctx context.Context, kbID string, slug string) error
 
+	// ArchivePage archives a wiki page: releases its slug (soft delete) and
+	// records status='archived' as the reason, keeping the row and its
+	// snapshot history recoverable.
+	//
+	// Used by AutoFix for pages that are no longer worth keeping. Archiving
+	// (rather than only setting status='archived') is what releases the
+	// slug in the partial unique index — wiki slugs are content-derived and
+	// deterministic, so a status-only archive would break the rebuild of the
+	// same source document with `duplicate key`.
+	ArchivePage(ctx context.Context, kbID string, slug string) error
+
 	// GetIndex returns the index page for a knowledge base.
 	// Creates a default one if it doesn't exist.
 	//
@@ -385,6 +396,20 @@ type WikiPageRepository interface {
 
 	// Delete soft-deletes a wiki page by knowledge base ID and slug.
 	Delete(ctx context.Context, kbID string, slug string) error
+
+	// Archive soft-deletes a wiki page (releasing its slug) while recording
+	// status='archived' as a human-readable marker on the row.
+	//
+	// Why not just set status='archived': the (knowledge_base_id, slug)
+	// unique index is partial — `WHERE deleted_at IS NULL` — so a page that
+	// is only marked archived keeps occupying its slug. Wiki slugs are
+	// content-derived and deterministic (summary/<knowledgeID>), so
+	// re-ingesting the source document necessarily rebuilds the same slug
+	// and then collides with `duplicate key`. Setting deleted_at as well
+	// releases the slug AND takes the page out of every read path (GORM
+	// filters deleted_at IS NULL automatically), while the status column
+	// still records why the row is there for a human reading the table.
+	Archive(ctx context.Context, kbID string, slug string) error
 
 	// DeleteByID soft-deletes a wiki page by ID.
 	DeleteByID(ctx context.Context, id string) error

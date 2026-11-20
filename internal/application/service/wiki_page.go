@@ -394,6 +394,45 @@ func (s *wikiPageService) ListPages(ctx context.Context, req *types.WikiPageList
 	}, nil
 }
 
+// ArchivePage archives a wiki page: it releases the slug (soft delete) and
+// records status='archived' as the reason.
+//
+// This is what AutoFix's empty-content branch needs. Marking status alone
+// would leave the page occupying its slug in the partial unique index
+// (`WHERE deleted_at IS NULL`), and since wiki slugs are content-derived and
+// deterministic, re-ingesting the source document would then fail with
+// `duplicate key` on the same slug.
+//
+// The snapshot history is archived (not destroyed) for the same reason
+// DeletePage archives it: an automated archival is a judgement call, and it
+// must stay reversible.
+func (s *wikiPageService) ArchivePage(ctx context.Context, kbID string, slug string) error {
+	page, err := s.repo.GetBySlug(ctx, kbID, slug)
+	if err != nil {
+		return err
+	}
+
+	// Remove inbound link references from pages this page links to.
+	s.removeInLinks(ctx, kbID, slug, page.OutLinks)
+
+	if err := s.repo.Archive(ctx, kbID, slug); err != nil {
+		return err
+	}
+
+	// Archive the snapshot history rather than destroying it — see
+	// DeletePage for the full rationale.
+	if err := s.repo.DeleteRevisionsByPage(ctx, page.ID); err != nil {
+		logger.Warnf(ctx, "archive wiki page revisions for %s failed: %v", page.ID, err)
+	}
+
+	// The synced chunk must go too: a soft-deleted page that still has a
+	// live chunk would keep surfacing its content in retrieval while being
+	// invisible in the wiki listing.
+	s.deleteChunkForPage(ctx, page)
+
+	return nil
+}
+
 // DeletePage soft-deletes a wiki page
 func (s *wikiPageService) DeletePage(ctx context.Context, kbID string, slug string) error {
 	page, err := s.repo.GetBySlug(ctx, kbID, slug)
