@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ type WebSearchService struct {
 	registry     *infra_web_search.Registry
 	providerRepo interfaces.WebSearchProviderRepository
 	timeout      int
+	// fallbackEnabled / fallbackMaxAttempts：首选 provider 返回 0 条或
+	// 出错时，是否自动改用该租户的另一个 provider 再试。
+	// 详见 config.WebSearchConfig.FallbackToOtherProviders 的注释。
+	fallbackEnabled     bool
+	fallbackMaxAttempts int
 }
 
 // NewWebSearchService creates a new web search service.
@@ -32,14 +38,22 @@ func NewWebSearchService(
 	providerRepo interfaces.WebSearchProviderRepository,
 ) (interfaces.WebSearchService, error) {
 	timeout := 10 // default timeout in seconds
-	if cfg.WebSearch != nil && cfg.WebSearch.Timeout > 0 {
-		timeout = cfg.WebSearch.Timeout
+	fallbackEnabled := false
+	fallbackMaxAttempts := 0
+	if cfg.WebSearch != nil {
+		if cfg.WebSearch.Timeout > 0 {
+			timeout = cfg.WebSearch.Timeout
+		}
+		fallbackEnabled = cfg.WebSearch.FallbackToOtherProviders
+		fallbackMaxAttempts = cfg.WebSearch.FallbackMaxAttempts
 	}
 
 	return &WebSearchService{
-		registry:     registry,
-		providerRepo: providerRepo,
-		timeout:      timeout,
+		registry:            registry,
+		providerRepo:        providerRepo,
+		timeout:             timeout,
+		fallbackEnabled:     fallbackEnabled,
+		fallbackMaxAttempts: fallbackMaxAttempts,
 	}, nil
 }
 
@@ -67,32 +81,127 @@ func (s *WebSearchService) Search(
 		timeout = 10 * time.Second
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+	results, searchErr := s.searchOnce(ctx, searchProvider, config, query, timeout)
 
-	// Perform search
-	var results []*types.WebSearchResult
-	if config.Filters.Country != "" || config.Filters.Freshness != "" {
-		if err := config.Filters.Validate(); err != nil {
-			return nil, err
+	// 首选 provider 出错或**返回 0 条** → 退到该租户的另一个 provider 再试。
+	//
+	// 为什么需要（2026-11-21 生产实测）：自建的 SearXNG 只开了 3 个国内引擎，
+	// 而它们对自建 IP 经常返 CAPTCHA / 限流 → 查询**静默返回 0 条**（不报错）。
+	// agent 只看到「没搜到」，既不知道发生了什么，也没有别的路可走。
+	// 租户配了备选 provider（如 keyless 的 Keenable）时，退回它是合理的。
+	//
+	// 关闭时（默认）行为与从前完全一致。
+	if s.fallbackEnabled && (searchErr != nil || len(results) == 0) {
+		fb, fbResults, fbErr := s.searchFallback(ctx, providerID, searchProvider, config, query, timeout)
+		switch {
+		case fb != nil:
+			logger.Infof(ctx,
+				"[WebSearch] primary provider returned %d results (err=%v); fell back to %s with %d results",
+				len(results), searchErr, fb.Name(), len(fbResults))
+			return s.filterBlacklist(fbResults, config.Blacklist), nil
+		case fbErr != nil:
+			logger.Warnf(ctx, "[WebSearch] fallback to another provider failed: %v", fbErr)
 		}
-		filtered, ok := searchProvider.(interfaces.FilteredWebSearchProvider)
-		if !ok {
-			return nil, fmt.Errorf("provider %s does not support country/freshness filters; "+
-				"omit them or select Brave or Serply", searchProvider.Name())
-		}
-		results, err = filtered.SearchWithFilters(ctx, query, config.MaxResults, config.IncludeDate, config.Filters)
-	} else {
-		results, err = searchProvider.Search(ctx, query, config.MaxResults, config.IncludeDate)
 	}
-	if err != nil {
-		return nil, fmt.Errorf("web search failed: %w", err)
+
+	if searchErr != nil {
+		return nil, fmt.Errorf("web search failed: %w", searchErr)
 	}
 
 	// Apply blacklist filtering
 	results = s.filterBlacklist(results, config.Blacklist)
 
 	return results, nil
+}
+
+// searchOnce runs a single provider attempt under its own timeout.
+func (s *WebSearchService) searchOnce(
+	ctx context.Context,
+	provider interfaces.WebSearchProvider,
+	cfg *types.WebSearchConfig,
+	query string,
+	timeout time.Duration,
+) ([]*types.WebSearchResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	if cfg.Filters.Country != "" || cfg.Filters.Freshness != "" {
+		if err := cfg.Filters.Validate(); err != nil {
+			return nil, err
+		}
+		filtered, ok := provider.(interfaces.FilteredWebSearchProvider)
+		if !ok {
+			return nil, fmt.Errorf("provider %s does not support country/freshness filters; "+
+				"omit them or select Brave or Serply", provider.Name())
+		}
+		return filtered.SearchWithFilters(ctx, query, cfg.MaxResults, cfg.IncludeDate, cfg.Filters)
+	}
+	return provider.Search(ctx, query, cfg.MaxResults, cfg.IncludeDate)
+}
+
+// searchFallback tries the tenant's **other** providers until one returns results.
+//
+// Ordering: the tenant's default provider first, then the rest in list order.
+// The primary provider is skipped — it already had its turn.
+// Each attempt gets its own timeout, so a slow-but-working fallback still
+// has a chance even when the primary burned the whole budget.
+func (s *WebSearchService) searchFallback(
+	ctx context.Context,
+	primaryID string,
+	primary interfaces.WebSearchProvider,
+	cfg *types.WebSearchConfig,
+	query string,
+	timeout time.Duration,
+) (interfaces.WebSearchProvider, []*types.WebSearchResult, error) {
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok {
+		return nil, nil, fmt.Errorf("workspace ID not found in context")
+	}
+	entities, err := s.providerRepo.List(ctx, tenantID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to list web search providers: %w", err)
+	}
+	// 默认 provider 优先
+	sort.SliceStable(entities, func(i, j int) bool {
+		return entities[i].IsDefault && !entities[j].IsDefault
+	})
+
+	// 上限：含首选共 max 个 → 备选最多 max-1 个
+	max := s.fallbackMaxAttempts
+	if max <= 1 {
+		max = 2
+	}
+	tried := 0
+	for _, e := range entities {
+		if e == nil || e.ID == "" {
+			continue
+		}
+		if primaryID != "" && e.ID == primaryID {
+			continue
+		}
+		if primaryID == "" && string(e.Provider) == primary.Name() {
+			continue // 兼容走废弃 config.Provider 的老路径
+		}
+		tried++
+		if tried > max-1 {
+			break
+		}
+		provider, err := s.registry.CreateProvider(
+			string(e.Provider), mergeProxyFromWebSearchConfig(e.Parameters, cfg))
+		if err != nil {
+			logger.Warnf(ctx, "[WebSearch] fallback provider %s is not usable: %v", e.Name, err)
+			continue
+		}
+		results, err := s.searchOnce(ctx, provider, cfg, query, timeout)
+		if err != nil {
+			logger.Warnf(ctx, "[WebSearch] fallback provider %s failed: %v", e.Name, err)
+			continue
+		}
+		if len(results) > 0 {
+			return provider, results, nil
+		}
+	}
+	return nil, nil, fmt.Errorf("no fallback provider returned results")
 }
 
 // resolveProvider resolves a WebSearchProvider instance from either:

@@ -1452,6 +1452,19 @@ func loadPromptTemplates(configDir string) (*PromptTemplatesConfig, error) {
 // WebSearchConfig represents the web search configuration
 type WebSearchConfig struct {
 	Timeout int `yaml:"timeout" json:"timeout"` // 超时时间（秒）
+
+	// FallbackToOtherProviders：首选 provider **返回 0 条**或报错时，
+	// 自动改用该租户的另一个 provider 再试。
+	//
+	// 背景（2026-11-21 生产实测）：自建的 SearXNG 只有 3 个国内引擎，
+	// 而这些引擎对自建 IP 经常返 CAPTCHA / 限流 → 查询**静默返回 0 条**
+	//（不报错）。agent 只看到「没搜到」，既不知道发生了什么，也没有别的路可走。
+	// 租户里配了备选 provider（如 keyless 的 Keenable）时，退回它是合理的。
+	//
+	// 关闭时（默认）行为与从前完全一致。
+	FallbackToOtherProviders bool `yaml:"fallback_to_other_providers" json:"fallback_to_other_providers"`
+	// FallbackMaxAttempts 最多试几个 provider（**含首选**）。0 或 1 = 不回退。
+	FallbackMaxAttempts int `yaml:"fallback_max_attempts" json:"fallback_max_attempts"`
 }
 
 // GEOKnowledgeWebhookConfig 配置 WeKnora → GEO-Knowledge 变更回调

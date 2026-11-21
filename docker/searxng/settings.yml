@@ -42,29 +42,43 @@ search:
     - json
 
 outgoing:
-  request_timeout: 8.0
-  max_request_timeout: 10.0
+  # 超时放到 15s：实测 434 这台机上 sogou 单次要 6.6s（移动线路），
+  # 8s 的默认值会被判 timeout —— 引擎其实能出结果，只是慢。
+  request_timeout: 15.0
+  max_request_timeout: 20.0
   pool_connections: 100
   pool_maxsize: 20
-  enable_http2: true
+  # ⚠️ 关掉 HTTP/2（2026-11-21 实测）
+  #   同一台机上用 HTTP/1.1 裸请求 sogou/so/bing 全部 200（0.2–0.9s），
+  #   而 SearXNG（httpx + HTTP/2）全部 timeout —— 移动线路上的 HTTP/2 会卡死。
+  #   HTTP/1.1 稳定且对这几个引擎没有性能损失。
+  enable_http2: false
 
 # ── 引擎开关 ──
-# searxng 上游默认把 google / bing / 百度 / 搜狗 等引擎全部 disabled，
-# 而本机在墙内，留着的 brave / duckduckgo / wikipedia / wikidata 又全部 timeout，
-# 结果是 search 一个结果都返回不了（unresponsive_engines 全是墙外引擎）。
-# 这里显式启用国内可达的引擎，并关掉必然超时的墙外引擎。
+# 2026-11-21 逐引擎实测（三台生产机，用 `!engine` 强制单引擎查询）后重排：
+#   bing      457/881 0 条（无报错）；434 timeout
+#   360search 457/881 3 条 ✓；434 被引擎返 CAPTCHA 页（只回 6842 字节）
+#   sogou     457/881 10 条 ✓（最稳）；434 慢但能出（6.6s）
+#   quark     三台都崩（unexpected crash / CAPTCHA）→ 关掉
+#   baidu     三台都 parsing error（CAPTCHA）→ 关掉
+#   brave/ddg/google/wikipedia 三台全 timeout（墙外）→ 关掉
+#
+# 启用：bing + 360search + sogou。sogou 是今天实测最稳的（10 条）。
 engines:
   # 启用：国内可达
   - name: bing
     disabled: false
   - name: 360search
     disabled: false
-  - name: quark
-    disabled: false
-  # 不可用：百度对 scraper 返 CAPTCHA（会挂起整次查询），搜狗本机 timeout
-  - name: baidu
-    disabled: true
+  # 2026-11-21 实测：sogou 能出 10 条，比 360search 还稳（旧的注释说它 timeout，
+  # 那是 11-06 的状态，现在好了）。434 上慢（6.6s）→ 配合上面的 15s 超时。
   - name: sogou
+    disabled: false
+  # quark 现在必崩（unexpected crash / CAPTCHA）→ 关掉
+  - name: quark
+    disabled: true
+  # 不可用：百度对 scraper 返 CAPTCHA（会挂起整次查询）
+  - name: baidu
     disabled: true
   # 禁用：本机出不去，只会拖慢查询并刷 timeout 告警
   - name: brave

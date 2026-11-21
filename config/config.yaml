@@ -45,6 +45,18 @@ conversation:
   generate_questions_prompt_id: "default_generate_questions"        # from prompt_templates/generate_questions.yaml
 
 # Knowledge base configuration
+web_search:
+  # 单个 provider 的超时（秒）
+  timeout: 10
+  # 首选 provider 返回 0 条或报错时，自动改用该租户的另一个 provider 再试。
+  # 背景（2026-11-21 生产实测）：自建的 SearXNG 只开了几个国内引擎，
+  # 它们对自建 IP 经常返 CAPTCHA / 限流 → 查询**静默返回 0 条**（不报错），
+  # agent 只看到「没搜到」且不知道发生了什么。租户配了备选 provider
+  # （如 keyless 的 Keenable）时，退回它是合理的。
+  fallback_to_other_providers: true
+  # 最多试几个 provider（**含首选**）：2 = 首选 + 1 个备选
+  fallback_max_attempts: 2
+
 knowledge_base:
   chunk_size: 512
   chunk_overlap: 50
