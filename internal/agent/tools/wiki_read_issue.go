@@ -3,11 +3,17 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"sort"
 	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
+
+// wikiReadIssueMaxRows caps the KB-wide conflict listing. A KB with more
+// unresolved conflicts than this is a KB whose register needs a human anyway;
+// the agent gets the highest-priority slice instead of an unbounded dump.
+const wikiReadIssueMaxRows = 50
 
 type wikiReadIssueTool struct {
 	BaseTool
@@ -19,7 +25,8 @@ func NewWikiReadIssueTool(wikiService interfaces.WikiPageService, kbIDs []string
 	return &wikiReadIssueTool{
 		BaseTool: NewBaseTool(
 			ToolWikiReadIssue,
-			"Read the details of a specific wiki page issue or list pending issues for a wiki page.",
+			"Read a specific wiki page issue, the pending issues of one page, or the whole "+
+				"knowledge base's unresolved conflict register.",
 			json.RawMessage(`{
   "type": "object",
   "properties": {
@@ -32,7 +39,8 @@ func NewWikiReadIssueTool(wikiService interfaces.WikiPageService, kbIDs []string
       "description": "Optional: The slug of the wiki page to list pending issues for."
     }
   },
-  "description": "Provide either issue_id or slug to read issue(s)."
+  "description": "Provide issue_id for one issue, slug for one page's pending issues, or nothing "+
+    "for every unresolved conflict in the knowledge bases in scope."
 }`),
 		),
 		wikiService: wikiService,
@@ -51,10 +59,6 @@ func (t *wikiReadIssueTool) Execute(ctx context.Context, args json.RawMessage) (
 
 	issueID := strings.TrimSpace(params.IssueID)
 	slug := strings.TrimSpace(params.Slug)
-
-	if issueID == "" && slug == "" {
-		return &types.ToolResult{Success: false, Error: "Either issue_id or slug is required"}, nil
-	}
 
 	if len(t.kbIDs) == 0 {
 		return &types.ToolResult{Success: false, Error: "No knowledge bases available"}, nil
@@ -88,7 +92,27 @@ func (t *wikiReadIssueTool) Execute(ctx context.Context, args json.RawMessage) (
 	}
 
 	if len(issues) == 0 {
+		if slug == "" {
+			return &types.ToolResult{
+				Success: true,
+				Output:  "No pending issues found in the knowledge bases in scope.",
+			}, nil
+		}
 		return &types.ToolResult{Success: true, Output: "No pending issues found for slug: " + slug}, nil
+	}
+
+	// 全库视图（没给 slug）要能直接回答「这个库里哪些页有分歧」，所以按裁决
+	// 优先级排序并截断：未裁决的冲突没有权威方，优先级越高越该先看。
+	if slug == "" {
+		sort.SliceStable(issues, func(i, j int) bool {
+			if issues[i].AuthorityPriority != issues[j].AuthorityPriority {
+				return issues[i].AuthorityPriority > issues[j].AuthorityPriority
+			}
+			return issues[i].CreatedAt.Before(issues[j].CreatedAt)
+		})
+		if len(issues) > wikiReadIssueMaxRows {
+			issues = issues[:wikiReadIssueMaxRows]
+		}
 	}
 
 	out, _ := json.MarshalIndent(issues, "", "  ")

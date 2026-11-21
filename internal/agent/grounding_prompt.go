@@ -58,6 +58,15 @@ func formatGroundingGuidance(names []string) string {
 			"them as settled fact: say what is uncertain, and prefer a page without such a marker " +
 			"when both cover the same claim.\n")
 	}
+	if slices.Contains(names, tools.ToolWikiReadIssue) {
+		b.WriteString("- wiki_read_issue reads the knowledge base's conflict register. Called with no " +
+			"arguments it lists every unresolved conflict in scope; called with a slug it lists one " +
+			"page's conflicts. Each entry carries authority_priority and authority_note. An " +
+			"unresolved conflict (status pending) has no authoritative side yet: do not present either " +
+			"side as settled, say the sources disagree, and prefer a page without a conflict when " +
+			"both cover the same claim. An already adjudicated conflict carries the rationale in " +
+			"authority_note - follow that rationale instead of re-opening the dispute.\n")
+	}
 	if slices.Contains(names, tools.ToolWebSearch) {
 		b.WriteString("- web_search is available: use it when relevant local evidence is missing, " +
 			"insufficient, or needs external/current verification. Prefer authoritative sources and " +

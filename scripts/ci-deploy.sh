@@ -47,6 +47,28 @@ if [ -n "$RELEASE_SHA" ]; then
   HOSTS=$(echo "$HOSTS" | sed "s|@RELEASE_SHA@|$RELEASE_SHA|g")
 fi
 
+# 只发指定机器：DEPLOY_TARGETS=newprod（逗号分隔上面的名字，默认三台全发）。
+#
+# 为什么需要这个开关：新版本先在 43410253 上观察一轮时，不该顺手把 457 / 881
+# 也换掉 —— 三台是各自独立的发布单元，「先观察」就得真的只动一台。
+# 例：DEPLOY_TARGETS=newprod sh scripts/ci-deploy.sh
+if [ -n "${DEPLOY_TARGETS:-}" ]; then
+  FILTERED=""
+  while IFS='|' read -r n a d p; do
+    [ -z "$n" ] && continue
+    case ",${DEPLOY_TARGETS}," in
+      *",$n,"*) FILTERED="${FILTERED}${n}|${a}|${d}|${p}"$'\n' ;;
+    esac
+  done <<EOF
+$HOSTS
+EOF
+  HOSTS="$FILTERED"
+  if [ -z "$HOSTS" ]; then
+    echo "!!! DEPLOY_TARGETS=${DEPLOY_TARGETS} 没有匹配到任何机器（可选：zhaoyun / zhongkeju / newprod）" >&2
+    exit 1
+  fi
+fi
+
 # 远端 compose 命令：88166038 有 docker-compose(v1)，457 只有 docker compose(v2)，
 # 所以在远端自己判断
 deploy() {
