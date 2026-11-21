@@ -246,9 +246,22 @@ migrate-goto:
 	./scripts/migrate.sh goto $(version)
 
 # Generate API documentation (Swagger)
+#
+# 优先用本地 swag CLI；没有装（离线机器 / 新克隆的仓库）时退回到仓库自带的
+# cmd/swaggen —— 它用 go.mod 里已钉住的 swag v1.16.6 库直接调用 gen.Build，
+# 不需要联网拉 swag 的 CLI 依赖（urfave/cli）。
+#
+# 注意：swag v1.16.6 与老版本的定义命名不同（errors.ErrorCode 而不是
+# github_com_Tencent_WeKnora_internal_errors.ErrorCode），契约测试已改成按
+# 后缀查找，见 docs/swagger_contract_test.go。
 docs:
 	@echo "生成 Swagger API 文档..."
-	swag init -g $(MAIN_PATH)/main.go -o ./docs --parseDependency --parseInternal
+	@if command -v swag >/dev/null 2>&1; then \
+		swag init -g $(MAIN_PATH)/main.go -o ./docs --parseDependency --parseInternal; \
+	else \
+		echo "未检测到 swag CLI，改用仓库内置生成器 cmd/swaggen"; \
+		go run ./cmd/swaggen; \
+	fi
 	@echo "文档已生成到 ./docs 目录"
 	@echo "启动服务后访问 http://localhost:8080/swagger/index.html 查看文档"
 

@@ -2,6 +2,12 @@
   <div class="conflict-register">
     <div class="health-section-title">
       {{ T.title }} ({{ conflicts.length }})
+      <t-radio-group v-model="statusFilter" size="small" variant="light" class="conflict-filter">
+        <t-radio-button value="pending">{{ T.filterPending }}</t-radio-button>
+        <t-radio-button value="resolved">{{ T.filterResolved }}</t-radio-button>
+        <t-radio-button value="ignored">{{ T.filterIgnored }}</t-radio-button>
+        <t-radio-button value="">{{ T.filterAll }}</t-radio-button>
+      </t-radio-group>
       <t-button size="small" variant="text" :loading="loading" @click="load">
         {{ T.refresh }}
       </t-button>
@@ -17,6 +23,7 @@
         </t-tag>
         <span class="health-item-slug">{{ c.slug }}</span>
         <span class="health-item-target">{{ T.priority }} {{ c.authority_priority }}</span>
+        <span v-if="c.status !== 'pending'" class="health-item-target">{{ statusLabel(c.status) }}</span>
       </div>
       <div class="health-item-desc">{{ c.description }}</div>
       <div v-if="c.authority_note" class="health-item-desc">{{ T.note }}：{{ c.authority_note }}</div>
@@ -52,7 +59,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   adjudicateWikiIssue,
@@ -78,6 +85,15 @@ const props = defineProps<{ knowledgeBaseId: string }>()
 const T = {
   title: '冲突登记簿',
   refresh: '刷新',
+  filterPending: '待裁决',
+  filterResolved: '已解决',
+  filterIgnored: '已忽略',
+  filterAll: '全部',
+  statusLabels: {
+    resolved: '已解决',
+    ignored: '已忽略',
+    pending: '待裁决',
+  } as Record<string, string>,
   empty: '没有登记在案的冲突',
   priority: '优先级',
   note: '裁决依据',
@@ -102,11 +118,20 @@ const noteDraft = ref('')
 const priorityDraft = ref(0)
 
 const typeLabel = (t: string) => T.typeLabels[t] || t
+const statusLabel = (s: string) => T.statusLabels[s] || s
+
+// 登记簿默认只看「待裁决」：已裁决的行是历史，不是当前待办。
+// 但「全部」必须能看到 —— 否则同一页下周又冒出同一条分歧时，
+// 没人记得上次的裁决依据是什么。
+const statusFilter = ref('pending')
 
 async function load() {
   loading.value = true
   try {
-    const res = await listWikiConflicts(props.knowledgeBaseId, { status: 'pending', limit: 100 })
+    const res = await listWikiConflicts(props.knowledgeBaseId, {
+      status: statusFilter.value || undefined,
+      limit: 100,
+    })
     conflicts.value = res?.items || []
   } catch (e) {
     console.error('[wiki-conflicts] load failed', e)
@@ -141,10 +166,18 @@ async function adjudicate(c: WikiConflictEntry, status: 'resolved' | 'ignored') 
   }
 }
 
+watch(statusFilter, () => {
+  load()
+})
+
 onMounted(load)
 </script>
 
 <style scoped>
+.conflict-filter {
+  margin-left: 12px;
+}
+
 .conflict-register {
   display: flex;
   flex-direction: column;

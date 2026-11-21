@@ -3,6 +3,7 @@ package docs_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	docs "github.com/Tencent/WeKnora/docs"
@@ -136,10 +137,13 @@ func assertModelDeleteUsageContract(t *testing.T, data []byte, parse func([]byte
 		t.Fatal("model DELETE Swagger contract does not document the model-in-use 400 response")
 	}
 
-	const errorCodeDefinition = "github_com_Tencent_WeKnora_internal_errors.ErrorCode"
-	errorCodes, ok := spec.Definitions[errorCodeDefinition]
+	// 错误码枚举在 Swagger 里的定义名由生成工具决定：老版本用完整导入路径
+	// （github_com_Tencent_WeKnora_internal_errors.ErrorCode），swag v1.16.6 用
+	// 短包名（errors.ErrorCode）。契约本身是「错误码枚举在文档里，且 2300
+	// 对得上 ErrModelInUse」，定义名是工具细节 —— 这里按后缀找，不写死。
+	errorCodes, ok := findSwaggerDefinition(spec.Definitions, "errors.ErrorCode")
 	if !ok {
-		t.Fatalf("generated Swagger document does not expose %s", errorCodeDefinition)
+		t.Fatalf("generated Swagger document does not expose the errors.ErrorCode definition")
 	}
 	enum, ok := errorCodes["enum"].([]any)
 	if !ok {
@@ -187,6 +191,21 @@ func assertFAQEnabledFilterContract(t *testing.T, data []byte, parse func([]byte
 		return
 	}
 	t.Fatal("GET FAQ entries does not document the is_enabled query parameter")
+}
+
+// findSwaggerDefinition looks a definition up by its trailing name, so the
+// contract test survives a generator that renames definitions
+// (full import path vs short package name).
+func findSwaggerDefinition(definitions map[string]map[string]any, suffix string) (map[string]any, bool) {
+	if definition, ok := definitions[suffix]; ok {
+		return definition, true
+	}
+	for name, definition := range definitions {
+		if strings.HasSuffix(name, suffix) {
+			return definition, true
+		}
+	}
+	return nil, false
 }
 
 func swaggerInteger(value any) int {
