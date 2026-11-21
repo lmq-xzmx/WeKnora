@@ -88,3 +88,6 @@ deploy/profiles/PRODUCTION-CREDENTIALS.md
 
 # 取件用的本地素材库索引（含本机绝对路径，不入库）
 frontend/public/local-vault-index.json
+
+# 本地 swagger 生成器编译产物
+/swaggen
