@@ -387,6 +387,8 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		// 过期标记（P2-1）：源文档变了但页面没跟着重生成的页面。
 		wikiRead.GET("/stale", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListStalePages)
 		wiki.POST("/stale", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.MarkPageStale)
+		// 重新编译过期页：把它们的源文档重新投进 ingest，人工触发（要花钱）。
+		wiki.POST("/stale/recompile", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.RecompileStalePages)
 
 		// Issues
 		wikiRead.GET("/issues", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListIssues)

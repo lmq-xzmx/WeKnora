@@ -54,8 +54,18 @@ func (r *wikiPageRepository) MarkStaleByKnowledgeID(
 		Where("knowledge_base_id = ? AND deleted_at IS NULL AND status <> ?",
 			kbID, types.WikiPageStatusArchived).
 		Where("stale_at IS NULL").
+		// ⚠️ source_refs 必须是**数组**才能展开。少数行的 source_refs 是 JSON
+		// null（历史写入留下的），对它调用 json_array_elements_text 会直接报
+		// "cannot call json_array_elements_text on a scalar" —— 而这条 SQL 扫的是
+		// 全表，于是**一行坏数据就让整条依赖对账失效**（开发机实测：3 行 JSON null
+		// 就让所有文档的 stale 打标全部失败，只在日志里留一条 warning）。
+		// 所以这里先把非数组的值换成空数组，再展开。
 		Where(`EXISTS (
-			SELECT 1 FROM json_array_elements_text(source_refs::json) AS ref
+			SELECT 1 FROM json_array_elements_text(
+				CASE WHEN json_typeof(source_refs::json) = 'array'
+					THEN source_refs::json
+					ELSE '[]'::json END
+			) AS ref
 			WHERE ref = ? OR ref LIKE ?
 		)`, knowledgeID, knowledgeID+"|%").
 		Updates(map[string]any{
@@ -162,6 +172,39 @@ func (r *wikiPageRepository) ListStalePages(
 	}
 	for _, p := range pages {
 		p.Stale = true
+	}
+	return pages, nil
+}
+
+// ListStalePagesWithSources returns the stale pages of a KB together with
+// their source references.
+//
+// Why a separate query instead of widening ListStalePages: the browse
+// surface renders stale pages on every open and only needs slug/title/type;
+// the source references are only needed when someone asks "recompile these",
+// and they are a JSON column that is expensive to carry around.
+func (r *wikiPageRepository) ListStalePagesWithSources(
+	ctx context.Context,
+	kbID string,
+	limit int,
+) ([]*types.WikiPage, error) {
+	if kbID == "" {
+		return nil, nil
+	}
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	var pages []*types.WikiPage
+	if err := r.db.WithContext(ctx).Model(&types.WikiPage{}).
+		Select("id", "slug", "title", "source_refs").
+		Where("knowledge_base_id = ? AND deleted_at IS NULL AND stale_at IS NOT NULL", kbID).
+		Order("stale_at ASC").
+		Limit(limit).
+		Scan(&pages).Error; err != nil {
+		return nil, fmt.Errorf("list stale wiki pages with sources: %w", err)
 	}
 	return pages, nil
 }

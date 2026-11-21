@@ -573,4 +573,8 @@ type WikiPageRepository interface {
 
 	// ListStalePages returns the stale pages of a KB.
 	ListStalePages(ctx context.Context, kbID string, limit int) ([]*types.WikiPageLite, error)
+
+	// ListStalePagesWithSources returns the stale pages of a KB together with
+	// their source references, so a recompile can find the documents to redo.
+	ListStalePagesWithSources(ctx context.Context, kbID string, limit int) ([]*types.WikiPage, error)
 }

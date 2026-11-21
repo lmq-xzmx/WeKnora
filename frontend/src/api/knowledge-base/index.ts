@@ -849,6 +849,29 @@ export function listWikiConflicts(
   ) as Promise<WikiConflictList>;
 }
 
+export interface WikiRecompileResult {
+  /** 挑出的过期页数 */
+  pages: number;
+  /** 实际重新排队的源文档数（多页可能引用同一篇文档） */
+  documents: number;
+  /** 重新排队的源文档 id */
+  knowledge_ids: string[];
+  /** 没有可用源引用的页数（无法自动重编译，留在过期状态等人处理） */
+  skipped: number;
+}
+
+/**
+ * 重新编译过期页：把它们的源文档重新投进 wiki 入库。
+ *
+ * 人工触发 —— 这条路要花 LLM 调用，不能由机器自动跑。
+ */
+export function recompileStaleWikiPages(kbId: string, limit = 100) {
+  return post(
+    `/api/v1/knowledgebase/${kbId}/wiki/stale/recompile?limit=${limit}`,
+    {},
+  ) as Promise<WikiRecompileResult>;
+}
+
 /**
  * Close a conflict and record why one side won.
  *

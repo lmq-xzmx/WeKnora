@@ -24,6 +24,7 @@ type WikiPageHandler struct {
 	kbService       interfaces.KnowledgeBaseService
 	lintService     *service.WikiLintService
 	conflictService *service.WikiConflictService
+	recompileSvc    *service.WikiRecompileService
 	auditService    interfaces.AuditLogService
 	memoryService   interfaces.MemoryService
 }
@@ -34,6 +35,7 @@ func NewWikiPageHandler(
 	kbService interfaces.KnowledgeBaseService,
 	lintService *service.WikiLintService,
 	conflictService *service.WikiConflictService,
+	recompileSvc *service.WikiRecompileService,
 	auditService interfaces.AuditLogService,
 	memoryService interfaces.MemoryService,
 ) *WikiPageHandler {
@@ -42,6 +44,7 @@ func NewWikiPageHandler(
 		kbService:       kbService,
 		lintService:     lintService,
 		conflictService: conflictService,
+		recompileSvc:    recompileSvc,
 		auditService:    auditService,
 		memoryService:   memoryService,
 	}
@@ -970,6 +973,42 @@ func (h *WikiPageHandler) ListConflicts(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, list)
+}
+
+// RecompileStalePages godoc
+// @Summary      Recompile the stale wiki pages of a knowledge base
+// @Description  Re-queues the source documents of the pages marked stale for wiki ingest, so the pages can be regenerated. Manual, because it costs LLM calls.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path   string  true   "Knowledge base ID"
+// @Param        limit  query  int     false  "Max stale pages to consider (default 100, max 500)"
+// @Success      200  {object}  types.WikiRecompileResult
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/stale/recompile [post]
+func (h *WikiPageHandler) RecompileStalePages(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if h.recompileSvc == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "wiki recompile is not available"})
+		return
+	}
+
+	limit := 100
+	if raw := c.Query("limit"); raw != "" {
+		if parsed, convErr := strconv.Atoi(raw); convErr == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	result, err := h.recompileSvc.RecompileStalePages(c.Request.Context(), kbID, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, result)
 }
 
 // UpdateIssueStatus godoc

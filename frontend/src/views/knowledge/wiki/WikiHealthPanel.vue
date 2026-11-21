@@ -50,6 +50,14 @@
     <div v-if="stalePages.length" class="health-drafts">
       <div class="health-section-title">
         {{ T.stalePages }} ({{ stalePages.length }})
+        <t-button
+          size="small"
+          variant="text"
+          :loading="recompiling"
+          @click="recompileStale"
+        >
+          {{ T.recompile }}
+        </t-button>
       </div>
       <div v-for="page in stalePages" :key="page.slug" class="health-draft-row">
         <t-tooltip :content="page.title || page.slug">
@@ -89,6 +97,7 @@ import {
   getWikiLintFindingSummary,
   listStaleWikiPages,
   listWikiLintFindings,
+  recompileStaleWikiPages,
   publishAllWikiDraftPages,
   publishWikiPage,
   runWikiLint,
@@ -117,6 +126,7 @@ const T = {
   draftPages: '待发布草稿页',
   stalePages: '可能已过期的页',
   clearStale: '撤销过期标记',
+  recompile: '重新编译',
   noIssues: '没有待处理的问题',
   typeLabels: {
     broken_link: '断链',
@@ -134,6 +144,7 @@ const stalePages = ref<{ slug: string; title: string }[]>([])
 const loading = ref(false)
 const linting = ref(false)
 const publishing = ref(false)
+const recompiling = ref(false)
 
 const typeLabel = (t: string) => T.typeLabels[t] || t
 
@@ -198,6 +209,26 @@ async function publishAll() {
     console.error('[wiki-health] publish-all failed', e)
   } finally {
     publishing.value = false
+  }
+}
+
+async function recompileStale() {
+  recompiling.value = true
+  try {
+    const res: any = await recompileStaleWikiPages(props.knowledgeBaseId, 100)
+    const pages = res?.pages ?? 0
+    const documents = res?.documents ?? 0
+    const skipped = res?.skipped ?? 0
+    MessagePlugin.success(
+      `${T.recompile}：${pages} 页过期，重新排队 ${documents} 篇源文档` +
+        (skipped ? `；${skipped} 页没有源文档，跳过` : ''),
+    )
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.recompile}失败`)
+    console.error('[wiki-health] recompile failed', e)
+  } finally {
+    recompiling.value = false
   }
 }
 
