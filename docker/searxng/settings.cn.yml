@@ -42,10 +42,13 @@ search:
     - json
 
 outgoing:
-  # 超时放到 15s：实测 434 这台机上 sogou 单次要 6.6s（移动线路），
-  # 8s 的默认值会被判 timeout —— 引擎其实能出结果，只是慢。
-  request_timeout: 15.0
-  max_request_timeout: 20.0
+  # 超时必须小于 WeKnora 侧的 web_search.timeout（10s）：
+  # SearXNG 的单次查询总预算若超过它，WeKnora 会先超时拿到 0 条，
+  # 部分结果就白丢了（2026-11-21 实测踩过：15/20 → 引擎把 20s 预算烧光）。
+  # 6s 单引擎 / 8s 总预算：慢引擎来不及就放弃，快引擎（sogou/360search）
+  # 仍能在 WeKnora 的 10s 内把部分结果带回来。
+  request_timeout: 6.0
+  max_request_timeout: 8.0
   pool_connections: 100
   pool_maxsize: 20
   # ⚠️ 关掉 HTTP/2（2026-11-21 实测）
