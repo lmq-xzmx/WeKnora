@@ -792,6 +792,12 @@ export interface WikiStalePage {
   status: string;
   stale?: boolean;
   contested?: boolean;
+  /**
+   * 为什么过期：manual（人工标记）/ source_updated（源文档变了）/
+   * recompile_pending（已排队重编译，但页面还没被重新生成）。
+   * recompile_pending 且重编译跑完之后仍然是它 = 源文档已经不再产出这一页。
+   */
+  stale_reason?: string;
 }
 
 /**

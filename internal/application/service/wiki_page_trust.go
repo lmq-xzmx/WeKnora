@@ -24,6 +24,11 @@ const (
 	WikiStaleReasonSourceUpdated = "source_updated"
 	// WikiStaleReasonManual — a human marked the page as out of date.
 	WikiStaleReasonManual = "manual"
+	// WikiStaleReasonRecompilePending marks a page whose recompile has been
+	// queued but whose content has not been rewritten yet. A page that is
+	// still stale with this reason *after* the recompile ran means the
+	// source no longer produces it — a human has to decide whether it stays.
+	WikiStaleReasonRecompilePending = "recompile_pending"
 )
 
 // MarkPagesStaleByKnowledge marks every page of kbID that cites knowledgeID

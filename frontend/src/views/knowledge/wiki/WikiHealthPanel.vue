@@ -63,6 +63,9 @@
         <t-tooltip :content="page.title || page.slug">
           <span class="health-draft-slug">{{ page.slug }}</span>
         </t-tooltip>
+        <t-tag v-if="page.stale_reason === 'recompile_pending'" size="small" variant="light" theme="warning">
+          {{ T.staleRecompilePending }}
+        </t-tag>
         <t-button size="small" variant="text" @click="clearStale(page.slug)">
           {{ T.clearStale }}
         </t-button>
@@ -127,6 +130,7 @@ const T = {
   stalePages: '可能已过期的页',
   clearStale: '撤销过期标记',
   recompile: '重新编译',
+  staleRecompilePending: '已重编译但未更新',
   noIssues: '没有待处理的问题',
   typeLabels: {
     broken_link: '断链',
@@ -140,7 +144,7 @@ const T = {
 const summary = ref<WikiLintFindingSummary | null>(null)
 const findings = ref<WikiLintFinding[]>([])
 const draftPages = ref<{ slug: string; title: string }[]>([])
-const stalePages = ref<{ slug: string; title: string }[]>([])
+const stalePages = ref<{ slug: string; title: string; stale_reason?: string }[]>([])
 const loading = ref(false)
 const linting = ref(false)
 const publishing = ref(false)

@@ -821,6 +821,11 @@ type WikiIndexEntry struct {
 	Stale bool `json:"stale,omitempty"`
 	// StaleAt is when the page was marked stale (nil when fresh).
 	StaleAt *time.Time `json:"stale_at,omitempty"`
+	// StaleReason says why the page is stale: "manual" (a human marked it),
+	// "source_updated" (its source document was re-processed), or
+	// "recompile_pending" (a recompile was queued for it but the page has
+	// not been rewritten yet).
+	StaleReason string `json:"stale_reason,omitempty"`
 	// Contested — the page carries at least one unresolved conflict.
 	Contested    bool        `json:"contested,omitempty"`
 	ParentSlug   string      `json:"parent_slug,omitempty"`
@@ -879,6 +884,11 @@ type WikiPageLite struct {
 	Stale bool `json:"stale,omitempty"`
 	// StaleAt is when the page was marked stale (nil when fresh).
 	StaleAt *time.Time `json:"stale_at,omitempty"`
+	// StaleReason says why the page is stale: "manual" (a human marked it),
+	// "source_updated" (its source document was re-processed), or
+	// "recompile_pending" (a recompile was queued for it but the page has
+	// not been rewritten yet).
+	StaleReason string `json:"stale_reason,omitempty"`
 	// Contested — the page carries at least one unresolved conflict.
 	Contested bool `json:"contested,omitempty"`
 }

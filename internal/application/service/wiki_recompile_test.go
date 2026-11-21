@@ -15,12 +15,24 @@ type fakeStalePageRepo struct {
 	interfaces.WikiPageRepository
 
 	pages []*types.WikiPage
+	// reasons records the stale reasons the recompile set.
+	reasons map[string]string
 }
 
 func (f *fakeStalePageRepo) ListStalePagesWithSources(
 	_ context.Context, _ string, _ int,
 ) ([]*types.WikiPage, error) {
 	return f.pages, nil
+}
+
+func (f *fakeStalePageRepo) SetStaleReason(
+	_ context.Context, _ string, slug string, reason string,
+) error {
+	if f.reasons == nil {
+		f.reasons = map[string]string{}
+	}
+	f.reasons[slug] = reason
+	return nil
 }
 
 // fakeTaskEnqueuer records the enqueued asynq tasks.
@@ -79,6 +91,16 @@ func TestRecompileStalePagesQueuesSourceDocuments(t *testing.T) {
 		result.KnowledgeIDs[0] != "doc-1" || result.KnowledgeIDs[1] != "doc-2" {
 		t.Fatalf("unexpected knowledge ids: %v", result.KnowledgeIDs)
 	}
+	// 重编译排队后，这些页的理由应变成 recompile_pending —— 重编译跑完仍然是
+	// 这个理由，就说明「源文档已经不再产出这一页」，和「还没重编译」不是一回事。
+	if repo.reasons["concept/a"] != WikiStaleReasonRecompilePending {
+		t.Fatalf("expected recompile_pending for concept/a, got %q", repo.reasons["concept/a"])
+	}
+	if repo.reasons["concept/c"] != "" {
+		t.Fatalf("a page without sources must not be marked recompile_pending, got %q",
+			repo.reasons["concept/c"])
+	}
+
 	// 每个源文档排一条 pending op，dedup key 就是文档 id。
 	if len(pending.ops) != 2 {
 		t.Fatalf("expected 2 pending ops, got %d", len(pending.ops))

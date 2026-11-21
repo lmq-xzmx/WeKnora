@@ -163,7 +163,7 @@ func (r *wikiPageRepository) ListStalePages(
 	}
 	var pages []*types.WikiPageLite
 	if err := r.db.WithContext(ctx).Model(&types.WikiPage{}).
-		Select("slug", "title", "page_type", "status").
+		Select("slug", "title", "page_type", "status", "stale_reason").
 		Where("knowledge_base_id = ? AND deleted_at IS NULL AND stale_at IS NOT NULL", kbID).
 		Order("stale_at ASC").
 		Limit(limit).
@@ -207,4 +207,34 @@ func (r *wikiPageRepository) ListStalePagesWithSources(
 		return nil, fmt.Errorf("list stale wiki pages with sources: %w", err)
 	}
 	return pages, nil
+}
+
+// SetStaleReason updates the reason of an already-stale page.
+//
+// It is used by the recompile path: after a recompile is queued the reason
+// becomes "recompile_pending", so a page that is STILL stale after the
+// recompile has run is visibly different from one that was never recompiled
+// ("the source no longer produces this page" vs "we have not recompiled it
+// yet"). Without that distinction the recompile button would look like it
+// did nothing.
+func (r *wikiPageRepository) SetStaleReason(
+	ctx context.Context,
+	kbID string,
+	slug string,
+	reason string,
+) error {
+	if kbID == "" || slug == "" {
+		return errors.New("knowledge base id and slug must not be empty")
+	}
+	if reason == "" {
+		reason = "source_updated"
+	}
+	res := r.db.WithContext(ctx).Model(&types.WikiPage{}).
+		Where("knowledge_base_id = ? AND slug = ? AND deleted_at IS NULL AND stale_at IS NOT NULL",
+			kbID, slug).
+		Update("stale_reason", reason)
+	if res.Error != nil {
+		return fmt.Errorf("set stale reason for %s: %w", slug, res.Error)
+	}
+	return nil
 }

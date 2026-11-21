@@ -97,6 +97,12 @@ func (s *WikiRecompileService) RecompileStalePages(
 			result.Skipped++
 			continue
 		}
+		// 标记「已排队重编译」。重编译跑完之后仍然过期的页，含义就变了：
+		// 不是「还没重编译」，而是「重编译了也没能重新生成这一页」——
+		// 通常意味着源文档已经不再产出这个 slug，这一页该由人决定撤或留。
+		if err := s.wikiRepo.SetStaleReason(ctx, kbID, page.Slug, WikiStaleReasonRecompilePending); err != nil {
+			logger.Warnf(ctx, "wiki recompile: failed to mark %s recompile_pending: %v", page.Slug, err)
+		}
 		for _, id := range refs {
 			if seen[id] {
 				continue
