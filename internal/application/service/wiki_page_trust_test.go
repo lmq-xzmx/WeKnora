@@ -125,13 +125,17 @@ func TestMarkPageStaleManualOverride(t *testing.T) {
 
 	seedTrustPage(t, repo, db, trustKBID, "concept/a", "page-a", []string{"doc-1|甲文档"})
 
-	require.NoError(t, svc.MarkPageStale(ctx, trustKBID, "concept/a", true))
+	marked, err := svc.MarkPageStale(ctx, trustKBID, "concept/a", true)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, marked, "标记过期必须真的改到一行")
 	page, err := svc.GetPageBySlug(ctx, trustKBID, "concept/a")
 	require.NoError(t, err)
 	require.NotNil(t, page.StaleAt)
 	require.Equal(t, WikiStaleReasonManual, page.StaleReason)
 
-	require.NoError(t, svc.MarkPageStale(ctx, trustKBID, "concept/a", false))
+	marked, err = svc.MarkPageStale(ctx, trustKBID, "concept/a", false)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, marked)
 	page, err = svc.GetPageBySlug(ctx, trustKBID, "concept/a")
 	require.NoError(t, err)
 	require.Nil(t, page.StaleAt, "人工撤销必须真的生效")
@@ -268,4 +272,29 @@ func TestIndexViewCarriesTrustFlags(t *testing.T) {
 	require.True(t, entry.Stale, "过期标记要出现在目录里")
 	require.True(t, entry.Contested, "争议标记要出现在目录里")
 	require.NotNil(t, entry.StaleAt)
+}
+
+// TestPageReadCarriesContestedFlag 断言「有争议」的标记会跟着页一起读出来 ——
+// 浏览面与 Agent 都靠这个字段判断「这页有未裁决的分歧」。
+func TestPageReadCarriesContestedFlag(t *testing.T) {
+	repo, db := newAutoFixGuardRepo(t)
+	svc := NewWikiPageService(repo, nil, nil, nil, nil)
+	ctx := context.Background()
+
+	seedTrustPage(t, repo, db, trustKBID, "concept/a", "page-a", []string{"doc-1|甲文档"})
+	seedTrustPage(t, repo, db, trustKBID, "concept/b", "page-b", []string{"doc-1|甲文档"})
+
+	_, err := svc.CreateIssue(ctx, &types.WikiPageIssue{
+		TenantID: 1, KnowledgeBaseID: trustKBID, Slug: "concept/a",
+		IssueType: "mixed_entities", Description: "混了两个实体",
+	})
+	require.NoError(t, err)
+
+	pageA, err := svc.GetPageBySlug(ctx, trustKBID, "concept/a")
+	require.NoError(t, err)
+	require.True(t, pageA.Contested, "有未裁决冲突的页，读出来必须带 contested")
+
+	pageB, err := svc.GetPageBySlug(ctx, trustKBID, "concept/b")
+	require.NoError(t, err)
+	require.False(t, pageB.Contested, "没有冲突的页不该带 contested")
 }

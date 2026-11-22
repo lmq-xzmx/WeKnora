@@ -372,6 +372,12 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		// Lint findings ledger (P1-2b): the write side of the lint loop.
 		wikiRead.GET("/findings", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListFindings)
 		wikiRead.GET("/findings/summary", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.FindingsSummary)
+		// 待发布版本（P1-5 闸门，覆盖「已发布页被重新生成」）：新内容先存
+		// 这里，人批准后才替换线上内容。
+		wikiRead.GET("/pending", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListPendingVersions)
+		wiki.POST("/pending/:id/approve", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.ApprovePendingVersion)
+		wiki.POST("/pending/:id/reject", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.RejectPendingVersion)
+
 		// 人工关闭误报：lint 是启发式检查，必然有误报。没有这个出口，
 		// 误报会永远留在台账里，还会被 P1-3 回灌进 ingest 提示词 —— 闭环
 		// 于是开始吃自己的噪声。

@@ -396,7 +396,12 @@ type wikiIngestService struct {
 	// (P1-3). nil disables the backfill — the pipeline then works
 	// exactly as before, just without the extra guidance.
 	lintFindingRepo interfaces.WikiLintFindingRepository
-	redisClient     *redis.Client // nil in Lite mode (no Redis)
+	// reviewService parks generated versions of already-published pages
+	// when the KB's publication gate is on (P1-5). nil disables staging —
+	// the pipeline then overwrites published pages in place, as it always
+	// did before the gate existed.
+	reviewService *WikiReviewService
+	redisClient   *redis.Client // nil in Lite mode (no Redis)
 	// spanTracker lets per-document map work surface as a
 	// postprocess.wiki subspan in the knowledge trace tree. Async
 	// batch design means we look up the parent attempt by knowledge
@@ -437,6 +442,7 @@ func NewWikiIngestService(
 	pendingRepo interfaces.TaskPendingOpsRepository,
 	deadLetterRepo interfaces.TaskDeadLetterRepository,
 	lintFindingRepo interfaces.WikiLintFindingRepository,
+	reviewService *WikiReviewService,
 	redisClient *redis.Client,
 	spanTracker SpanTracker,
 ) interfaces.TaskHandler {
@@ -452,6 +458,7 @@ func NewWikiIngestService(
 		pendingRepo:     pendingRepo,
 		deadLetterRepo:  deadLetterRepo,
 		lintFindingRepo: lintFindingRepo,
+		reviewService:   reviewService,
 		redisClient:     redisClient,
 		spanTracker:     spanTracker,
 	}
@@ -2355,10 +2362,32 @@ func splitSummaryLine(raw string) (summary string, content string) {
 // lists them with their status, and the publish endpoint releases them
 // one at a time (or in bulk).
 func (s *wikiIngestService) publishDraftPages(ctx context.Context, kbID string, slugs []string) {
+	// The gate only holds pages that are actually in draft. The caller
+	// passes every page the batch touched, and most of them are pages
+	// that already existed and were updated in place — those are NOT
+	// waiting for a human, and saying they are would make the log claim
+	// the opposite of what happened.
+	//
+	// Counting the real drafts also makes the gap visible instead of
+	// hiding it behind a plausible-sounding number: an update to an
+	// already-published page replaces the live content immediately, and
+	// the review gate does not (and, as implemented, cannot) hold it —
+	// see the "gate scope" note on WikiConfig.RequireReview.
+	drafts := 0
+	for _, slug := range slugs {
+		page, err := s.wikiService.GetPageBySlug(ctx, kbID, slug)
+		if err != nil || page == nil {
+			continue
+		}
+		if page.Status == types.WikiPageStatusDraft {
+			drafts++
+		}
+	}
+
 	if s.kbRequireReview(ctx, kbID) {
 		logger.Infof(ctx,
 			"wiki ingest: KB %s requires review — %d page(s) held in draft for human approval",
-			kbID, len(slugs))
+			kbID, drafts)
 		return
 	}
 	for _, slug := range slugs {
@@ -2373,6 +2402,47 @@ func (s *wikiIngestService) publishDraftPages(ctx context.Context, kbID string, 
 			}
 		}
 	}
+}
+
+// writeGeneratedPage writes a page the pipeline generated, honouring the
+// human publication gate.
+//
+// The gate has two shapes, because the two cases are genuinely different:
+//
+//   - NEW page: created in draft. The publication step promotes it to
+//     published, unless the gate is on — then it waits for a human.
+//   - EXISTING published page: the content would be overwritten in place.
+//     With the gate on, overwriting would put unreviewed text in front of
+//     readers, so instead the new version is STAGED and the live content
+//     stays as it was until a human approves the staged one.
+//
+// The staged version keeps the live page marked stale: the live text really
+// is behind its sources, and the mark is cleared when the approved version
+// lands (the update path clears it).
+//
+// An existing page that is still in draft is updated in place — nobody can
+// see it yet, so there is nothing to protect.
+func (s *wikiIngestService) writeGeneratedPage(
+	ctx context.Context, kbID string, page *types.WikiPage, exists bool,
+) error {
+	if exists && s.reviewService != nil && s.kbRequireReview(ctx, kbID) {
+		live, err := s.wikiService.GetPageBySlug(ctx, kbID, page.Slug)
+		if err != nil {
+			return err
+		}
+		if live != nil && live.Status == types.WikiPageStatusPublished {
+			_, stageErr := s.reviewService.StageUpdate(
+				ctx, kbID, page, pendingNote("ingest 重新生成的新版本，等待人工复核"),
+			)
+			return stageErr
+		}
+	}
+	if exists {
+		_, err := s.wikiService.UpdatePage(ctx, page)
+		return err
+	}
+	_, err := s.wikiService.CreatePage(ctx, page)
+	return err
 }
 
 // kbRequireReview reports whether the KB asks for a human publication

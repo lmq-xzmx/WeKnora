@@ -25,6 +25,7 @@ type WikiPageHandler struct {
 	lintService     *service.WikiLintService
 	conflictService *service.WikiConflictService
 	recompileSvc    *service.WikiRecompileService
+	reviewSvc       *service.WikiReviewService
 	auditService    interfaces.AuditLogService
 	memoryService   interfaces.MemoryService
 }
@@ -36,6 +37,7 @@ func NewWikiPageHandler(
 	lintService *service.WikiLintService,
 	conflictService *service.WikiConflictService,
 	recompileSvc *service.WikiRecompileService,
+	reviewSvc *service.WikiReviewService,
 	auditService interfaces.AuditLogService,
 	memoryService interfaces.MemoryService,
 ) *WikiPageHandler {
@@ -45,6 +47,7 @@ func NewWikiPageHandler(
 		lintService:     lintService,
 		conflictService: conflictService,
 		recompileSvc:    recompileSvc,
+		reviewSvc:       reviewSvc,
 		auditService:    auditService,
 		memoryService:   memoryService,
 	}
@@ -1134,11 +1137,21 @@ func (h *WikiPageHandler) MarkPageStale(c *gin.Context) {
 		return
 	}
 
-	if err := h.wikiService.MarkPageStale(c.Request.Context(), kbID, req.Slug, req.Stale); err != nil {
+	marked, err := h.wikiService.MarkPageStale(c.Request.Context(), kbID, req.Slug, req.Stale)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "Stale mark updated"})
+	if req.Stale && marked == 0 {
+		// 这一页不在（或已经被软删）。回一句实话，别回「已更新」——
+		// 否则用户以为标记生效了，其实什么都没发生。
+		c.JSON(http.StatusNotFound, gin.H{
+			"error":   "page not found in this knowledge base (it may have been deleted)",
+			"changed": 0,
+		})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "Stale mark updated", "changed": marked})
 }
 
 // SearchPages godoc
@@ -1325,6 +1338,92 @@ func (h *WikiPageHandler) UpdateFindingStatus(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"changed": changed})
+}
+
+// ListPendingVersions godoc
+// @Summary      List page versions waiting for review
+// @Description  Lists the generated page versions that are not published yet, waiting for a human to approve or reject them.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path   string  true   "Knowledge base ID"
+// @Param        limit  query  int     false  "Max rows (default 50, max 500)"
+// @Success      200  {array}  types.WikiPendingPageVersion
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/pending [get]
+func (h *WikiPageHandler) ListPendingVersions(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if h.reviewSvc == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "wiki review is not available"})
+		return
+	}
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "50"))
+	list, err := h.reviewSvc.ListPending(c.Request.Context(), kbID, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, list)
+}
+
+// ApprovePendingVersion godoc
+// @Summary      Approve a pending page version
+// @Description  Merges a staged page version into the live page; the superseded content becomes a revision snapshot.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path  string  true  "Knowledge base ID"
+// @Param        id     path  string  true  "Pending version ID"
+// @Success      200  {object}  map[string]string
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/pending/{id}/approve [post]
+func (h *WikiPageHandler) ApprovePendingVersion(c *gin.Context) {
+	h.decidePendingVersion(c, true)
+}
+
+// RejectPendingVersion godoc
+// @Summary      Reject a pending page version
+// @Description  Discards a staged page version; the live page is untouched.
+// @Tags         Wiki
+// @Produce      json
+// @Param        kb_id  path  string  true  "Knowledge base ID"
+// @Param        id     path  string  true  "Pending version ID"
+// @Success      200  {object}  map[string]string
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/pending/{id}/reject [post]
+func (h *WikiPageHandler) RejectPendingVersion(c *gin.Context) {
+	h.decidePendingVersion(c, false)
+}
+
+// decidePendingVersion approves or rejects one pending version.
+func (h *WikiPageHandler) decidePendingVersion(c *gin.Context, approve bool) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if h.reviewSvc == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "wiki review is not available"})
+		return
+	}
+	id := strings.TrimSpace(c.Param("id"))
+	if id == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "pending version id must not be empty"})
+		return
+	}
+
+	if approve {
+		err = h.reviewSvc.Approve(c.Request.Context(), kbID, id)
+	} else {
+		err = h.reviewSvc.Reject(c.Request.Context(), kbID, id)
+	}
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
 
 // FindingsSummary godoc

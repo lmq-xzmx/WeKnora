@@ -874,6 +874,40 @@ export function updateWikiFindingStatus(
   );
 }
 
+export interface WikiPendingPageVersion {
+  id: string;
+  knowledge_base_id: string;
+  page_id: string;
+  slug: string;
+  /** 生成这一版时的线上版本号。 */
+  base_version: number;
+  title: string;
+  content: string;
+  summary: string;
+  page_type: string;
+  note?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  created_at: string;
+  updated_at: string;
+}
+
+/** 待发布版本：管线生成了新内容，但等人批准后才替换线上内容。 */
+export function listWikiPendingVersions(kbId: string, limit = 50) {
+  return get(
+    `/api/v1/knowledgebase/${kbId}/wiki/pending?limit=${limit}`,
+  ) as Promise<WikiPendingPageVersion[]>;
+}
+
+/** 批准一个待发布版本：新内容上位，旧内容进历史快照。 */
+export function approveWikiPendingVersion(kbId: string, id: string) {
+  return post(`/api/v1/knowledgebase/${kbId}/wiki/pending/${id}/approve`, {});
+}
+
+/** 驳回一个待发布版本：线上内容不动。 */
+export function rejectWikiPendingVersion(kbId: string, id: string) {
+  return post(`/api/v1/knowledgebase/${kbId}/wiki/pending/${id}/reject`, {});
+}
+
 export interface WikiRecompileResult {
   /** 挑出的过期页数 */
   pages: number;

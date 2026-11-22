@@ -1936,12 +1936,10 @@ func (s *wikiIngestService) reduceSlugUpdates(
 		page.ChunkRefs = types.StringArray{}
 		changed = true
 
-		if exists {
-			_, err = s.wikiService.UpdatePage(ctx, page)
-		} else {
-			_, err = s.wikiService.CreatePage(ctx, page)
+		if err = s.writeGeneratedPage(ctx, kbID, page, exists); err != nil {
+			return changed, affectedType, false, err
 		}
-		return changed, affectedType, false, err
+		return changed, affectedType, false, nil
 	}
 
 	var remainingSourcesContent strings.Builder
@@ -2191,12 +2189,10 @@ func (s *wikiIngestService) reduceSlugUpdates(
 		// the existing refs; addition rounds append the newly-cited chunks
 		// on top of what was already there, deduplicated.
 		page.ChunkRefs = mergeChunkRefs(page.ChunkRefs, additions)
-		if exists {
-			_, err = s.wikiService.UpdatePage(ctx, page)
-		} else {
-			_, err = s.wikiService.CreatePage(ctx, page)
+		if err = s.writeGeneratedPage(ctx, kbID, page, exists); err != nil {
+			return true, affectedType, additionFailed, err
 		}
-		return true, affectedType, additionFailed, err
+		return true, affectedType, additionFailed, nil
 	}
 
 	return false, "", additionFailed, nil

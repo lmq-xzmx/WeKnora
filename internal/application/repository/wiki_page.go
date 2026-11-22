@@ -17,6 +17,10 @@ import (
 // ErrWikiPageNotFound is returned when a wiki page is not found
 var ErrWikiPageNotFound = errors.New("wiki page not found")
 
+// ErrWikiPendingVersionNotFound is returned when a pending page version
+// does not exist in the knowledge base (or has already been decided).
+var ErrWikiPendingVersionNotFound = errors.New("wiki pending page version not found")
+
 // ErrWikiIssueNotFound means no issue with that ID belongs to the knowledge base.
 var ErrWikiIssueNotFound = errors.New("wiki issue not found")
 

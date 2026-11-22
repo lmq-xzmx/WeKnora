@@ -296,7 +296,10 @@ type WikiPageService interface {
 	ListContestedSlugs(ctx context.Context, kbID string, slugs []string) (map[string]bool, error)
 
 	// MarkPageStale marks or unmarks one page as possibly out of date.
-	MarkPageStale(ctx context.Context, kbID string, slug string, stale bool) error
+	// MarkPageStale marks / clears the stale mark of one page. It returns
+	// how many rows were changed: 0 means the page does not exist in this
+	// KB (deleted, or already in the requested state).
+	MarkPageStale(ctx context.Context, kbID string, slug string, stale bool) (int64, error)
 
 	// AdjudicateIssue records the resolution of a conflict: its status, its
 	// priority, and why one side is considered authoritative.

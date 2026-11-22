@@ -72,6 +72,28 @@
       </div>
     </div>
 
+    <!-- 待发布版本（P1-5 闸门）：新内容等人批准后才替换线上内容 -->
+    <div v-if="pendingVersions.length" class="health-drafts">
+      <div class="health-section-title">
+        {{ T.pendingVersions }} ({{ pendingVersions.length }})
+        <t-button size="small" variant="text" :loading="loading" @click="refresh">
+          {{ T.refresh }}
+        </t-button>
+      </div>
+      <div v-for="v in pendingVersions" :key="v.id" class="health-draft-row">
+        <t-tooltip :content="v.title || v.slug">
+          <span class="health-draft-slug">{{ v.slug }}</span>
+        </t-tooltip>
+        <span class="health-item-target">{{ v.note || T.pendingDefaultNote }}</span>
+        <t-button size="small" theme="primary" :loading="deciding" @click="approvePending(v)">
+          {{ T.approve }}
+        </t-button>
+        <t-button size="small" variant="outline" :loading="deciding" @click="rejectPending(v)">
+          {{ T.reject }}
+        </t-button>
+      </div>
+    </div>
+
     <!-- 冲突登记簿（P2-2） -->
     <WikiConflictRegister :knowledge-base-id="knowledgeBaseId" />
 
@@ -136,7 +158,10 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
+  approveWikiPendingVersion,
   getWikiLintFindingSummary,
+  listWikiPendingVersions,
+  rejectWikiPendingVersion,
   listStaleWikiPages,
   listWikiLintFindings,
   recompileStaleWikiPages,
@@ -147,6 +172,7 @@ import {
   updateWikiFindingStatus,
   type WikiLintFinding,
   type WikiLintFindingSummary,
+  type WikiPendingPageVersion,
 } from '@/api/knowledge-base'
 import { listWikiPages } from '@/api/wiki'
 import WikiConflictRegister from './WikiConflictRegister.vue'
@@ -171,6 +197,10 @@ const T = {
   clearStale: '撤销过期标记',
   recompile: '重新编译',
   findingsTitle: '结构问题清单',
+  pendingVersions: '待复核的新版本',
+  pendingDefaultNote: '自动生成的新版本，等待人工复核',
+  approve: '批准',
+  reject: '驳回',
   filterOpen: '待处理',
   filterIgnored: '已忽略',
   filterResolved: '已解决',
@@ -202,6 +232,8 @@ const linting = ref(false)
 const publishing = ref(false)
 const recompiling = ref(false)
 const findingStatus = ref('open')
+const pendingVersions = ref<WikiPendingPageVersion[]>([])
+const deciding = ref(false)
 const ignoringFingerprint = ref('')
 const ignoreNote = ref('')
 const ignoring = ref(false)
@@ -211,7 +243,7 @@ const typeLabel = (t: string) => T.typeLabels[t] || t
 async function refresh() {
   loading.value = true
   try {
-    const [sum, list, pages, stale] = await Promise.all([
+    const [sum, list, pages, stale, pending] = await Promise.all([
       getWikiLintFindingSummary(props.knowledgeBaseId),
       listWikiLintFindings(props.knowledgeBaseId, {
         status: findingStatus.value || undefined,
@@ -219,7 +251,9 @@ async function refresh() {
       }),
       listWikiPages(props.knowledgeBaseId, { page: 1, page_size: 200 }),
       listStaleWikiPages(props.knowledgeBaseId, 100),
+      listWikiPendingVersions(props.knowledgeBaseId, 50).catch(() => []),
     ])
+    pendingVersions.value = (pending as WikiPendingPageVersion[]) || []
     summary.value = sum
     findings.value = list.items || []
     stalePages.value = (stale as any[]) || []
@@ -303,6 +337,34 @@ async function clearStale(slug: string) {
   } catch (e) {
     MessagePlugin.error(`${T.clearStale}失败`)
     console.error('[wiki-health] clear stale failed', e)
+  }
+}
+
+async function approvePending(v: WikiPendingPageVersion) {
+  deciding.value = true
+  try {
+    await approveWikiPendingVersion(props.knowledgeBaseId, v.id)
+    MessagePlugin.success(`${T.approve}：${v.slug}`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.approve}失败`)
+    console.error('[wiki-health] approve pending version failed', e)
+  } finally {
+    deciding.value = false
+  }
+}
+
+async function rejectPending(v: WikiPendingPageVersion) {
+  deciding.value = true
+  try {
+    await rejectWikiPendingVersion(props.knowledgeBaseId, v.id)
+    MessagePlugin.success(`${T.reject}：${v.slug}`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.reject}失败`)
+    console.error('[wiki-health] reject pending version failed', e)
+  } finally {
+    deciding.value = false
   }
 }
 

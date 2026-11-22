@@ -127,13 +127,19 @@ func (s *wikiPageService) annotatePagesContested(
 // hand) and the mark has to be removable without a full re-ingest.
 func (s *wikiPageService) MarkPageStale(
 	ctx context.Context, kbID string, slug string, stale bool,
-) error {
+) (int64, error) {
 	if kbID == "" || slug == "" {
-		return fmt.Errorf("knowledge base id and slug must not be empty")
+		return 0, fmt.Errorf("knowledge base id and slug must not be empty")
 	}
 	if !stale {
-		return s.repo.ClearStale(ctx, kbID, slug)
+		return 0, s.repo.ClearStale(ctx, kbID, slug)
 	}
-	_, err := s.repo.MarkStaleBySlug(ctx, kbID, slug, WikiStaleReasonManual)
-	return err
+	// 返回实际标记的行数：0 意味着这一页不存在（或已被软删 / 已经标过）。
+	// 之前这里丢弃了行数，接口一律回「Stale mark updated」—— 软删页上点
+	// 「标过期」会得到一句成功提示，而数据库里什么都没变。
+	marked, err := s.repo.MarkStaleBySlug(ctx, kbID, slug, WikiStaleReasonManual)
+	if err != nil {
+		return 0, err
+	}
+	return marked, nil
 }
