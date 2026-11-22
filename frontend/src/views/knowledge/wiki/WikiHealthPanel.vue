@@ -177,6 +177,7 @@ const T = {
   filterAll: '全部',
   ignored: '已忽略',
   ignore: '忽略（误报）',
+  note: '忽略原因',
   confirmIgnore: '确认忽略',
   restore: '恢复为待处理',
   cancel: '取消',
