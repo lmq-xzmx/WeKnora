@@ -35,8 +35,13 @@ search:
   safe_search: 0
   autocomplete: ""
   default_lang: "auto"
-  ban_time_on_fail: 5
-  max_ban_time_on_fail: 120
+  # ⚠️ 关掉「引擎失败即封禁」（2026-11-22 实测踩过）：
+  #   默认 ban_time_on_fail=5 / max_ban_time_on_fail=120 —— 某个引擎超时一次，
+  #   SearXNG 把它挂起 120 秒，之后所有查询都返回 'Suspended: timeout'。
+  #   434 上 sogou 慢 → 一次 timeout → 整个引擎池瘫掉 2 分钟。
+  # 多引擎冗余的场景下，某个引擎慢不该拖死其他引擎。
+  ban_time_on_fail: 0
+  max_ban_time_on_fail: 0
   formats:
     - html
     - json
@@ -69,11 +74,21 @@ outgoing:
 # 启用：bing + 360search + sogou。sogou 是今天实测最稳的（10 条）。
 engines:
   # 启用：国内可达
-  # 434 实测：bing / 360search 全 timeout，sogou 慢但能出 → 只留 sogou
+  # 434 实测：bing / 360search / sogou_wechat / yandex / mojeek 全 timeout，
+  # 只有 sogou 和 bilibili 能出 → 只留这两个。
   - name: bing
     disabled: true
   - name: 360search
     disabled: true
+  - name: sogou_wechat
+    disabled: true
+  - name: yandex
+    disabled: true
+  - name: mojeek
+    disabled: true
+  # bilibili 在 434 上实测能出 20 条 —— 站点搜索，作为兜底一路
+  - name: bilibili
+    disabled: false
   # 2026-11-21 实测：sogou 能出 10 条，比 360search 还稳（旧的注释说它 timeout，
   # 那是 11-06 的状态，现在好了）。434 上慢（6.6s）→ 配合上面的 15s 超时。
   - name: sogou

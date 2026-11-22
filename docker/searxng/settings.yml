@@ -35,8 +35,13 @@ search:
   safe_search: 0
   autocomplete: ""
   default_lang: "auto"
-  ban_time_on_fail: 5
-  max_ban_time_on_fail: 120
+  # ⚠️ 关掉「引擎失败即封禁」（2026-11-22 实测踩过）：
+  #   默认 ban_time_on_fail=5 / max_ban_time_on_fail=120 —— 某个引擎超时一次，
+  #   SearXNG 把它挂起 120 秒，之后所有查询都返回 'Suspended: timeout'。
+  #   434 上 sogou 慢 → 一次 timeout → 整个引擎池瘫掉 2 分钟。
+  # 多引擎冗余的场景下，某个引擎慢不该拖死其他引擎。
+  ban_time_on_fail: 0
+  max_ban_time_on_fail: 0
   formats:
     - html
     - json
@@ -58,15 +63,15 @@ outgoing:
   enable_http2: false
 
 # ── 引擎开关 ──
-# 2026-11-21 逐引擎实测（三台生产机，用 `!engine` 强制单引擎查询）后重排：
+# 2026-11-21/22 逐引擎实测（三台生产机，用 `!engine` 强制单引擎查询）后重排：
 #   bing      457/881 0 条（无报错）；434 timeout
-#   360search 457/881 3 条 ✓；434 被引擎返 CAPTCHA 页（只回 6842 字节）
-#   sogou     457/881 10 条 ✓（最稳）；434 慢但能出（6.6s）
+#   360search 457/881 3 条 ✓；434 被引擎返 CAPTCHA 页
+#   sogou     457/881 10 条 ✓；434 慢但能出（~6.6s）
 #   quark     三台都崩（unexpected crash / CAPTCHA）→ 关掉
 #   baidu     三台都 parsing error（CAPTCHA）→ 关掉
 #   brave/ddg/google/wikipedia 三台全 timeout（墙外）→ 关掉
 #
-# 启用：bing + 360search + sogou。sogou 是今天实测最稳的（10 条）。
+# 本文件给 457 / 881（快线路）。434 用 settings.cn.yml（移动线路，单独调）。
 engines:
   # 启用：国内可达
   - name: bing
@@ -74,8 +79,22 @@ engines:
   - name: 360search
     disabled: false
   # 2026-11-21 实测：sogou 能出 10 条，比 360search 还稳（旧的注释说它 timeout，
-  # 那是 11-06 的状态，现在好了）。434 上慢（6.6s）→ 配合上面的 15s 超时。
+  # 那是 11-06 的状态，现在好了）。
   - name: sogou
+    disabled: false
+  # ── 冗余引擎（2026-11-22 实测加的）──
+  # 起因：sogou 会被第三方按 IP 限流，连着测几轮就 'unexpected crash'，
+  # 一旦它崩了、bing/360search 又都返 0 条，整次查询就是 0 条。
+  # 单引擎实测（!engine 强制）：
+  #   yandex        15 条 ✓
+  #   sogou_wechat   9 条 ✓
+  #   mojeek        10 条 ✓
+  # 留着它们，某一路被封时另一路顶上。
+  - name: sogou_wechat
+    disabled: false
+  - name: yandex
+    disabled: false
+  - name: mojeek
     disabled: false
   # quark 现在必崩（unexpected crash / CAPTCHA）→ 关掉
   - name: quark
