@@ -87,10 +87,10 @@ engines:
   # 一旦它崩了、bing/360search 又都返 0 条，整次查询就是 0 条。
   # 单引擎实测（!engine 强制）：
   #   yandex        15 条 ✓
-  #   sogou_wechat   9 条 ✓
+  #   sogou wechat  9 条 ✓
   #   mojeek        10 条 ✓
   # 留着它们，某一路被封时另一路顶上。
-  - name: sogou_wechat
+  - name: sogou wechat
     disabled: false
   - name: yandex
     disabled: false

@@ -74,13 +74,13 @@ outgoing:
 # 启用：bing + 360search + sogou。sogou 是今天实测最稳的（10 条）。
 engines:
   # 启用：国内可达
-  # 434 实测：bing / 360search / sogou_wechat / yandex / mojeek 全 timeout，
+  # 434 实测：bing / 360search / sogou wechat / yandex / mojeek 全 timeout，
   # 只有 sogou 和 bilibili 能出 → 只留这两个。
   - name: bing
     disabled: true
   - name: 360search
     disabled: true
-  - name: sogou_wechat
+  - name: sogou wechat
     disabled: true
   - name: yandex
     disabled: true
