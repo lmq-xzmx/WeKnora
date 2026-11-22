@@ -42,13 +42,13 @@ search:
     - json
 
 outgoing:
-  # 超时必须小于 WeKnora 侧的 web_search.timeout（10s）：
-  # SearXNG 的单次查询总预算若超过它，WeKnora 会先超时拿到 0 条，
-  # 部分结果就白丢了（2026-11-21 实测踩过：15/20 → 引擎把 20s 预算烧光）。
-  # 6s 单引擎 / 8s 总预算：慢引擎来不及就放弃，快引擎（sogou/360search）
-  # 仍能在 WeKnora 的 10s 内把部分结果带回来。
-  request_timeout: 6.0
-  max_request_timeout: 8.0
+  # 本文件目前只给 434（移动线路）用。实测：
+  #   sogou 单次要 ~6.6s → 6s 超时会被判 timeout（引擎其实能出结果，只是慢）
+  #   15/20s 又超过 WeKnora 的 web_search.timeout（10s）→ 整体 0 条
+  # 取 9s：sogou 跑得完，整体仍落在 WeKnora 的 10s 之内。
+  # 457/881 走 settings.yml（快线路，6s/8s）。
+  request_timeout: 9.0
+  max_request_timeout: 9.5
   pool_connections: 100
   pool_maxsize: 20
   # ⚠️ 关掉 HTTP/2（2026-11-21 实测）
@@ -69,10 +69,11 @@ outgoing:
 # 启用：bing + 360search + sogou。sogou 是今天实测最稳的（10 条）。
 engines:
   # 启用：国内可达
+  # 434 实测：bing / 360search 全 timeout，sogou 慢但能出 → 只留 sogou
   - name: bing
-    disabled: false
+    disabled: true
   - name: 360search
-    disabled: false
+    disabled: true
   # 2026-11-21 实测：sogou 能出 10 条，比 360search 还稳（旧的注释说它 timeout，
   # 那是 11-06 的状态，现在好了）。434 上慢（6.6s）→ 配合上面的 15s 超时。
   - name: sogou
