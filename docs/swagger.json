@@ -4269,6 +4269,232 @@
                 ]
             }
         },
+        "/knowledge-bases/{id}/doc-notes": {
+            "get": {
+                "description": "返回某个文档（知识库文档或 wiki 页面）的批注线程列表",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "文档批注"
+                ],
+                "summary": "获取批注列表",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "批注目标类型(knowledge|wiki_page)",
+                        "name": "target_type",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "批注目标ID",
+                        "name": "target_id",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
+            },
+            "post": {
+                "description": "在某个文档的某个段落上写一条批注",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "文档批注"
+                ],
+                "summary": "新增批注",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "批注内容",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
+            }
+        },
+        "/knowledge-bases/{id}/doc-notes/{note_id}": {
+            "delete": {
+                "description": "删除自己写的主题批注及其回复",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "文档批注"
+                ],
+                "summary": "删除批注",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "批注ID",
+                        "name": "note_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
+            }
+        },
+        "/knowledge-bases/{id}/doc-notes/{note_id}/replies": {
+            "post": {
+                "description": "在一条主题批注下追加回复",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "文档批注"
+                ],
+                "summary": "回复批注",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "知识库ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "主题批注ID",
+                        "name": "note_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "回复内容",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/errors.AppError"
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    },
+                    {
+                        "ApiKeyAuth": []
+                    }
+                ]
+            }
+        },
         "/knowledge-bases/{id}/duplicate": {
             "post": {
                 "description": "创建一个只包含设置的新知识库副本，不复制知识、FAQ 内容、分块、索引、Wiki 页面、分享或置顶状态",
@@ -7810,6 +8036,62 @@
                 ]
             }
         },
+        "/knowledgebase/{kb_id}/wiki/findings/{fingerprint}/status": {
+            "put": {
+                "description": "Marks a lint finding as ignored (with a note saying why) or reopens it. Ignored findings stay out of the ingest backfill.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wiki"
+                ],
+                "summary": "Update the status of a lint finding",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Knowledge base ID",
+                        "name": "kb_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Finding fingerprint",
+                        "name": "fingerprint",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Status change: {status: ignored|open, note: string}",
+                        "name": "payload",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "object"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "integer"
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
         "/knowledgebase/{kb_id}/wiki/folders": {
             "get": {
                 "description": "Retrieve the direct child folders of a parent folder (parent_id empty = root level), each with its page count and a has-children flag for the directory tree.",
@@ -9049,6 +9331,46 @@
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "Bearer": []
+                    }
+                ]
+            }
+        },
+        "/knowledgebase/{kb_id}/wiki/stale/recompile": {
+            "post": {
+                "description": "Re-queues the source documents of the pages marked stale for wiki ingest, so the pages can be regenerated. Manual, because it costs LLM calls.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Wiki"
+                ],
+                "summary": "Recompile the stale wiki pages of a knowledge base",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Knowledge base ID",
+                        "name": "kb_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Max stale pages to consider (default 100, max 500)",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/types.WikiRecompileResult"
                         }
                     }
                 },
@@ -27511,6 +27833,10 @@
                     "description": "StaleAt is when the page was marked stale (nil when fresh).",
                     "type": "string"
                 },
+                "stale_reason": {
+                    "description": "StaleReason says why the page is stale: \"manual\" (a human marked it),\n\"source_updated\" (its source document was re-processed), or\n\"recompile_pending\" (a recompile was queued for it but the page has\nnot been rewritten yet).",
+                    "type": "string"
+                },
                 "summary": {
                     "type": "string"
                 },
@@ -27592,6 +27918,10 @@
                     "type": "string"
                 },
                 "last_seen_at": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note is why a human ignored this finding (\"false positive\",\n\"accepted as-is\", ...). Empty unless the finding was ignored.\n\nWithout it, the next person to see the finding has to re-derive the\njudgement — and lint findings are re-detected forever, so the\nreasoning has to live with the row, not in someone's head.",
                     "type": "string"
                 },
                 "page_id": {
@@ -27927,6 +28257,10 @@
                     "description": "StaleAt is when the page was marked stale (nil when fresh).",
                     "type": "string"
                 },
+                "stale_reason": {
+                    "description": "StaleReason says why the page is stale: \"manual\" (a human marked it),\n\"source_updated\" (its source document was re-processed), or\n\"recompile_pending\" (a recompile was queued for it but the page has\nnot been rewritten yet).",
+                    "type": "string"
+                },
                 "status": {
                     "type": "string"
                 },
@@ -28073,6 +28407,30 @@
                 },
                 "version": {
                     "description": "Version is the optimistic-lock guard: when \u003e 0 the update is rejected\nwith a conflict if the stored version differs (someone else edited the\npage since the client loaded it). 0 skips the check (legacy clients).",
+                    "type": "integer"
+                }
+            }
+        },
+        "types.WikiRecompileResult": {
+            "type": "object",
+            "properties": {
+                "documents": {
+                    "description": "Documents is how many distinct source documents were re-queued.",
+                    "type": "integer"
+                },
+                "knowledge_ids": {
+                    "description": "KnowledgeIDs are the source documents that were re-queued.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pages": {
+                    "description": "Pages is how many stale pages were picked up.",
+                    "type": "integer"
+                },
+                "skipped": {
+                    "description": "Skipped is the number of stale pages with no usable source reference —\nnothing to recompile from, so they stay stale until a human decides.",
                     "type": "integer"
                 }
             }

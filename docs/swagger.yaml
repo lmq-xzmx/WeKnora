@@ -6710,6 +6710,13 @@ definitions:
       stale_at:
         description: StaleAt is when the page was marked stale (nil when fresh).
         type: string
+      stale_reason:
+        description: |-
+          StaleReason says why the page is stale: "manual" (a human marked it),
+          "source_updated" (its source document was re-processed), or
+          "recompile_pending" (a recompile was queued for it but the page has
+          not been rewritten yet).
+        type: string
       summary:
         type: string
       title:
@@ -6772,6 +6779,15 @@ definitions:
       knowledge_base_id:
         type: string
       last_seen_at:
+        type: string
+      note:
+        description: |-
+          Note is why a human ignored this finding ("false positive",
+          "accepted as-is", ...). Empty unless the finding was ignored.
+
+          Without it, the next person to see the finding has to re-derive the
+          judgement — and lint findings are re-detected forever, so the
+          reasoning has to live with the row, not in someone's head.
         type: string
       page_id:
         description: |-
@@ -7068,6 +7084,13 @@ definitions:
       stale_at:
         description: StaleAt is when the page was marked stale (nil when fresh).
         type: string
+      stale_reason:
+        description: |-
+          StaleReason says why the page is stale: "manual" (a human marked it),
+          "source_updated" (its source document was re-processed), or
+          "recompile_pending" (a recompile was queued for it but the page has
+          not been rewritten yet).
+        type: string
       status:
         type: string
       title:
@@ -7180,6 +7203,25 @@ definitions:
           Version is the optimistic-lock guard: when > 0 the update is rejected
           with a conflict if the stored version differs (someone else edited the
           page since the client loaded it). 0 skips the check (legacy clients).
+        type: integer
+    type: object
+  types.WikiRecompileResult:
+    properties:
+      documents:
+        description: Documents is how many distinct source documents were re-queued.
+        type: integer
+      knowledge_ids:
+        description: KnowledgeIDs are the source documents that were re-queued.
+        items:
+          type: string
+        type: array
+      pages:
+        description: Pages is how many stale pages were picked up.
+        type: integer
+      skipped:
+        description: |-
+          Skipped is the number of stale pages with no usable source reference —
+          nothing to recompile from, so they stay stale until a human decides.
         type: integer
     type: object
   types.WikiStats:
@@ -9888,6 +9930,149 @@ paths:
       summary: 获取知识库活动记录
       tags:
       - 知识库
+  /knowledge-bases/{id}/doc-notes:
+    get:
+      description: 返回某个文档（知识库文档或 wiki 页面）的批注线程列表
+      parameters:
+      - description: 知识库ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 批注目标类型(knowledge|wiki_page)
+        in: query
+        name: target_type
+        required: true
+        type: string
+      - description: 批注目标ID
+        in: query
+        name: target_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 获取批注列表
+      tags:
+      - 文档批注
+    post:
+      consumes:
+      - application/json
+      description: 在某个文档的某个段落上写一条批注
+      parameters:
+      - description: 知识库ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 批注内容
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 新增批注
+      tags:
+      - 文档批注
+  /knowledge-bases/{id}/doc-notes/{note_id}:
+    delete:
+      description: 删除自己写的主题批注及其回复
+      parameters:
+      - description: 知识库ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 批注ID
+        in: path
+        name: note_id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 删除批注
+      tags:
+      - 文档批注
+  /knowledge-bases/{id}/doc-notes/{note_id}/replies:
+    post:
+      consumes:
+      - application/json
+      description: 在一条主题批注下追加回复
+      parameters:
+      - description: 知识库ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: 主题批注ID
+        in: path
+        name: note_id
+        required: true
+        type: string
+      - description: 回复内容
+        in: body
+        name: body
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/errors.AppError'
+      security:
+      - Bearer: []
+      - ApiKeyAuth: []
+      summary: 回复批注
+      tags:
+      - 文档批注
   /knowledge-bases/{id}/duplicate:
     post:
       consumes:
@@ -12178,6 +12363,43 @@ paths:
       summary: List lint findings
       tags:
       - Wiki
+  /knowledgebase/{kb_id}/wiki/findings/{fingerprint}/status:
+    put:
+      consumes:
+      - application/json
+      description: Marks a lint finding as ignored (with a note saying why) or reopens
+        it. Ignored findings stay out of the ingest backfill.
+      parameters:
+      - description: Knowledge base ID
+        in: path
+        name: kb_id
+        required: true
+        type: string
+      - description: Finding fingerprint
+        in: path
+        name: fingerprint
+        required: true
+        type: string
+      - description: 'Status change: {status: ignored|open, note: string}'
+        in: body
+        name: payload
+        required: true
+        schema:
+          type: object
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              type: integer
+            type: object
+      security:
+      - Bearer: []
+      summary: Update the status of a lint finding
+      tags:
+      - Wiki
   /knowledgebase/{kb_id}/wiki/findings/summary:
     get:
       description: Count the open lint findings of a knowledge base by type and severity.
@@ -13024,6 +13246,32 @@ paths:
       security:
       - Bearer: []
       summary: Mark or unmark a wiki page as possibly out of date
+      tags:
+      - Wiki
+  /knowledgebase/{kb_id}/wiki/stale/recompile:
+    post:
+      description: Re-queues the source documents of the pages marked stale for wiki
+        ingest, so the pages can be regenerated. Manual, because it costs LLM calls.
+      parameters:
+      - description: Knowledge base ID
+        in: path
+        name: kb_id
+        required: true
+        type: string
+      - description: Max stale pages to consider (default 100, max 500)
+        in: query
+        name: limit
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/types.WikiRecompileResult'
+      security:
+      - Bearer: []
+      summary: Recompile the stale wiki pages of a knowledge base
       tags:
       - Wiki
   /knowledgebase/{kb_id}/wiki/stats:
