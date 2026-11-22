@@ -372,6 +372,10 @@ func RegisterWikiPageRoutes(r *gin.RouterGroup, wikiHandler *handler.WikiPageHan
 		// Lint findings ledger (P1-2b): the write side of the lint loop.
 		wikiRead.GET("/findings", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.ListFindings)
 		wikiRead.GET("/findings/summary", g.Viewer(), g.KBAccessRead("kb_id"), wikiHandler.FindingsSummary)
+		// 人工关闭误报：lint 是启发式检查，必然有误报。没有这个出口，
+		// 误报会永远留在台账里，还会被 P1-3 回灌进 ingest 提示词 —— 闭环
+		// 于是开始吃自己的噪声。
+		wiki.PUT("/findings/:fingerprint/status", g.OwnedWikiKBOrAdmin(), g.KBAccessWrite("kb_id"), wikiHandler.UpdateFindingStatus)
 
 		// Human publication gate (P1-5): release draft pages for readers.
 		//

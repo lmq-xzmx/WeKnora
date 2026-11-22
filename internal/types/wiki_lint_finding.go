@@ -63,6 +63,13 @@ type WikiLintFinding struct {
 	// Description is the human-readable explanation, copied from the
 	// lint issue so the ledger row is self-contained.
 	Description string `json:"description" gorm:"type:text"`
+	// Note is why a human ignored this finding ("false positive",
+	// "accepted as-is", ...). Empty unless the finding was ignored.
+	//
+	// Without it, the next person to see the finding has to re-derive the
+	// judgement — and lint findings are re-detected forever, so the
+	// reasoning has to live with the row, not in someone's head.
+	Note string `json:"note" gorm:"type:text"`
 	// AutoFixable mirrors the lint issue's auto_fixable flag.
 	AutoFixable bool `json:"auto_fixable"`
 	// Fingerprint is the identity of the finding within its KB. Two lint

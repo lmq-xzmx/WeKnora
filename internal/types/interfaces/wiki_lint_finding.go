@@ -45,6 +45,15 @@ type WikiLintFindingRepository interface {
 	// reality without waiting for the next lint pass.
 	MarkResolved(ctx context.Context, kbID string, fingerprints []string, now time.Time) (int, error)
 
+	// MarkIgnored marks the given findings as deliberately not handled,
+	// recording why. Ignored findings stay out of the backfill prompt and
+	// are not resurrected by the next lint pass.
+	MarkIgnored(ctx context.Context, kbID string, fingerprints []string, note string) (int, error)
+
+	// Unignore reopens the given ignored findings (the human changed
+	// their mind, or the underlying problem became worth fixing).
+	Unignore(ctx context.Context, kbID string, fingerprints []string) (int, error)
+
 	// ListOpen returns the open findings of a KB, most severe first.
 	// The limit bounds the read — the backfill prompt builder must not
 	// pull an unbounded set into an LLM prompt.

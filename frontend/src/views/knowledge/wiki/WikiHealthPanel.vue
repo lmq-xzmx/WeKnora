@@ -76,6 +76,15 @@
     <WikiConflictRegister :knowledge-base-id="knowledgeBaseId" />
 
     <!-- 问题清单 -->
+    <div class="health-section-title">
+      {{ T.findingsTitle }} ({{ findings.length }})
+      <t-radio-group v-model="findingStatus" size="small" variant="light" class="conflict-filter">
+        <t-radio-button value="open">{{ T.filterOpen }}</t-radio-button>
+        <t-radio-button value="ignored">{{ T.filterIgnored }}</t-radio-button>
+        <t-radio-button value="resolved">{{ T.filterResolved }}</t-radio-button>
+        <t-radio-button value="">{{ T.filterAll }}</t-radio-button>
+      </t-radio-group>
+    </div>
     <t-loading v-if="loading" size="small" class="health-loading" />
     <div v-else-if="!findings.length" class="health-empty">{{ T.noIssues }}</div>
     <div v-else class="health-list">
@@ -86,15 +95,45 @@
           </t-tag>
           <span class="health-item-slug">{{ f.slug }}</span>
           <span v-if="f.target_slug" class="health-item-target">→ {{ f.target_slug }}</span>
+          <t-tag v-if="f.status === 'ignored'" size="small" variant="light" theme="default">
+            {{ T.ignored }}
+          </t-tag>
         </div>
         <div class="health-item-desc">{{ f.description }}</div>
+        <div v-if="f.note" class="health-item-desc">{{ T.note }}：{{ f.note }}</div>
+
+        <div class="health-item-actions">
+          <template v-if="ignoringFingerprint === f.fingerprint">
+            <t-input
+              v-model="ignoreNote"
+              size="small"
+              :placeholder="T.ignoreNotePlaceholder"
+              class="conflict-note"
+            />
+            <t-button size="small" theme="primary" :loading="ignoring" @click="ignore(f)">
+              {{ T.confirmIgnore }}
+            </t-button>
+            <t-button size="small" variant="text" @click="ignoringFingerprint = ''">{{ T.cancel }}</t-button>
+          </template>
+          <t-button
+            v-else-if="f.status === 'open'"
+            size="small"
+            variant="text"
+            @click="startIgnore(f)"
+          >
+            {{ T.ignore }}
+          </t-button>
+          <t-button v-else size="small" variant="text" :loading="ignoring" @click="unignore(f)">
+            {{ T.restore }}
+          </t-button>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { MessagePlugin } from 'tdesign-vue-next'
 import {
   getWikiLintFindingSummary,
@@ -105,6 +144,7 @@ import {
   publishWikiPage,
   runWikiLint,
   setWikiPageStale,
+  updateWikiFindingStatus,
   type WikiLintFinding,
   type WikiLintFindingSummary,
 } from '@/api/knowledge-base'
@@ -130,6 +170,17 @@ const T = {
   stalePages: '可能已过期的页',
   clearStale: '撤销过期标记',
   recompile: '重新编译',
+  findingsTitle: '结构问题清单',
+  filterOpen: '待处理',
+  filterIgnored: '已忽略',
+  filterResolved: '已解决',
+  filterAll: '全部',
+  ignored: '已忽略',
+  ignore: '忽略（误报）',
+  confirmIgnore: '确认忽略',
+  restore: '恢复为待处理',
+  cancel: '取消',
+  ignoreNotePlaceholder: '为什么忽略（例：这条断链是有意保留的外部链接）',
   staleRecompilePending: '已重编译但未更新',
   noIssues: '没有待处理的问题',
   typeLabels: {
@@ -149,6 +200,10 @@ const loading = ref(false)
 const linting = ref(false)
 const publishing = ref(false)
 const recompiling = ref(false)
+const findingStatus = ref('open')
+const ignoringFingerprint = ref('')
+const ignoreNote = ref('')
+const ignoring = ref(false)
 
 const typeLabel = (t: string) => T.typeLabels[t] || t
 
@@ -157,7 +212,10 @@ async function refresh() {
   try {
     const [sum, list, pages, stale] = await Promise.all([
       getWikiLintFindingSummary(props.knowledgeBaseId),
-      listWikiLintFindings(props.knowledgeBaseId, { status: 'open', limit: 100 }),
+      listWikiLintFindings(props.knowledgeBaseId, {
+        status: findingStatus.value || undefined,
+        limit: 100,
+      }),
       listWikiPages(props.knowledgeBaseId, { page: 1, page_size: 200 }),
       listStaleWikiPages(props.knowledgeBaseId, 100),
     ])
@@ -246,6 +304,47 @@ async function clearStale(slug: string) {
     console.error('[wiki-health] clear stale failed', e)
   }
 }
+
+function startIgnore(f: WikiLintFinding) {
+  ignoringFingerprint.value = f.fingerprint
+  ignoreNote.value = f.note || ''
+}
+
+async function ignore(f: WikiLintFinding) {
+  ignoring.value = true
+  try {
+    await updateWikiFindingStatus(props.knowledgeBaseId, f.fingerprint, {
+      status: 'ignored',
+      note: ignoreNote.value.trim(),
+    })
+    MessagePlugin.success(`${T.ignore}：${f.slug}`)
+    ignoringFingerprint.value = ''
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.ignore}失败`)
+    console.error('[wiki-health] ignore finding failed', e)
+  } finally {
+    ignoring.value = false
+  }
+}
+
+async function unignore(f: WikiLintFinding) {
+  ignoring.value = true
+  try {
+    await updateWikiFindingStatus(props.knowledgeBaseId, f.fingerprint, { status: 'open' })
+    MessagePlugin.success(`${T.restore}：${f.slug}`)
+    await refresh()
+  } catch (e) {
+    MessagePlugin.error(`${T.restore}失败`)
+    console.error('[wiki-health] unignore finding failed', e)
+  } finally {
+    ignoring.value = false
+  }
+}
+
+watch(findingStatus, () => {
+  refresh()
+})
 
 onMounted(refresh)
 
@@ -347,6 +446,14 @@ defineExpose({ refresh })
   align-items: center;
   gap: 8px;
   margin-bottom: 4px;
+}
+
+.health-item-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  flex-wrap: wrap;
 }
 
 .health-item-desc {

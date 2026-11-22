@@ -23,11 +23,14 @@ import (
 func newLintFindingTestRepo(t *testing.T) (interfaces.WikiLintFindingRepository, *gorm.DB) {
 	t.Helper()
 	db := testutil.OpenTestDB(t, &types.WikiLintFinding{})
-	// 与生产一致：部分唯一索引（同一 KB 下同 fingerprint 只允许一条 open）。
+	// 与生产一致（migration 000120）：部分唯一索引覆盖 open **和 ignored** ——
+	// 同一 KB 下同 fingerprint 只允许一条「未结案」的记录（open 或 ignored）。
+	// 覆盖 ignored 是必须的：否则被人工忽略的行在下一轮 lint 里不与新的 open
+	// 行冲突，upsert 会另起一行 open，忽略决定当场失效。
 	require.NoError(t, db.Exec(`DROP INDEX IF EXISTS idx_wiki_lint_findings_open_fingerprint`).Error)
 	require.NoError(t, db.Exec(
 		`CREATE UNIQUE INDEX idx_wiki_lint_findings_open_fingerprint
-		 ON wiki_lint_findings (knowledge_base_id, fingerprint) WHERE status = 'open'`).Error)
+		 ON wiki_lint_findings (knowledge_base_id, fingerprint) WHERE status IN ('open','ignored')`).Error)
 	return repository.NewWikiLintFindingRepository(db), db
 }
 
@@ -260,4 +263,79 @@ func TestLintLedgerTypesExcludeCrossRef(t *testing.T) {
 	require.NotContains(t, shallow.CheckedTypes(), string(LintIssueMissingCrossRef))
 	require.NotContains(t, shallow.LedgerTypes(), string(LintIssueMissingCrossRef))
 	require.Contains(t, shallow.LedgerTypes(), string(LintIssueBrokenLink))
+}
+
+// TestLintLedgerIgnoredFindingSurvivesNextRun 断言「人工忽略」不会被下一轮
+// lint 复活。
+//
+// 这是这次补的出口的**核心不变量**。之前 status 里有 ignored 这个值，
+// 但没有任何代码能设它；而且唯一索引只覆盖 open —— 于是即使硬把它设成
+// ignored，下一轮 lint 的 upsert 也找不到冲突，会**另起一行 open 记录**，
+// 人的忽略决定当场失效。
+//
+// 后果不只是台账噪声：P1-3 会把 open 的发现回灌进 ingest 提示词，所以
+// 误报会持续污染 wiki 的生成质量 —— 闭环开始吃自己的噪声。
+func TestLintLedgerIgnoredFindingSurvivesNextRun(t *testing.T) {
+	repo, db := newLintFindingTestRepo(t)
+	ctx := context.Background()
+
+	fp := types.WikiLintFingerprint(string(LintIssueBrokenLink), "entity/a", "entity/missing")
+
+	_, _, err := repo.UpsertFindings(ctx, []*types.WikiLintFinding{
+		finding(string(LintIssueBrokenLink), "entity/a", "entity/missing"),
+	})
+	require.NoError(t, err)
+
+	ignored, err := repo.MarkIgnored(ctx, "kb-1", []string{fp}, "有意保留的外部链接")
+	require.NoError(t, err)
+	require.Equal(t, 1, ignored)
+
+	// 下一轮 lint 又检出同一个问题。
+	inserted, refreshed, err := repo.UpsertFindings(ctx, []*types.WikiLintFinding{
+		finding(string(LintIssueBrokenLink), "entity/a", "entity/missing"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, inserted, "被忽略的发现不得再插一行 open")
+	require.Equal(t, 1, refreshed)
+
+	// 仍然只有一行，且还是 ignored、理由还在。
+	var total int64
+	require.NoError(t, db.Model(&types.WikiLintFinding{}).
+		Where("knowledge_base_id = ?", "kb-1").Count(&total).Error)
+	require.EqualValues(t, 1, total)
+
+	open, err := repo.ListOpen(ctx, "kb-1", 100)
+	require.NoError(t, err)
+	require.Len(t, open, 0, "被忽略的发现不得回到 open（否则会重新被回灌进提示词）")
+
+	var note string
+	var status string
+	require.NoError(t, db.Model(&types.WikiLintFinding{}).
+		Where("fingerprint = ?", fp).
+		Select("note", "status").Row().Scan(&note, &status))
+	require.Equal(t, types.WikiLintFindingIgnored, status)
+	require.Equal(t, "有意保留的外部链接", note)
+}
+
+// TestLintLedgerUnignoreReopens 断言人改主意时能把发现放回待处理。
+func TestLintLedgerUnignoreReopens(t *testing.T) {
+	repo, _ := newLintFindingTestRepo(t)
+	ctx := context.Background()
+
+	fp := types.WikiLintFingerprint(string(LintIssueBrokenLink), "entity/a", "entity/missing")
+	_, _, err := repo.UpsertFindings(ctx, []*types.WikiLintFinding{
+		finding(string(LintIssueBrokenLink), "entity/a", "entity/missing"),
+	})
+	require.NoError(t, err)
+	_, err = repo.MarkIgnored(ctx, "kb-1", []string{fp}, "先忽略")
+	require.NoError(t, err)
+
+	reopened, err := repo.Unignore(ctx, "kb-1", []string{fp})
+	require.NoError(t, err)
+	require.Equal(t, 1, reopened)
+
+	open, err := repo.ListOpen(ctx, "kb-1", 100)
+	require.NoError(t, err)
+	require.Len(t, open, 1)
+	require.Equal(t, fp, open[0].Fingerprint)
 }

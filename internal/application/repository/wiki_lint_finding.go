@@ -81,6 +81,37 @@ func (r *wikiLintFindingRepository) UpsertFindings(
 			continue
 		}
 
+		// Ignored path: a human said "don't touch this one". The finding
+		// is still being detected every run, so the row has to be
+		// refreshed (the description may have changed) — but it must stay
+		// ignored, or the human's decision is undone.
+		//
+		// This path exists because the unique index covers open AND
+		// ignored rows: without it, the insert below would find no
+		// conflict (the index used to cover open only) and would create a
+		// SECOND row for the same finding, back in 'open' — the ignore
+		// would silently expire on the next lint run, and the finding
+		// would go back into the ingest backfill prompts.
+		ignored := db.Model(&types.WikiLintFinding{}).
+			Where("knowledge_base_id = ? AND fingerprint = ? AND status = ?",
+				f.KnowledgeBaseID, f.Fingerprint, types.WikiLintFindingIgnored).
+			Updates(map[string]interface{}{
+				"last_seen_at": now,
+				"description":  f.Description,
+				"severity":     f.Severity,
+				"auto_fixable": f.AutoFixable,
+				"target_slug":  f.TargetSlug,
+				"page_id":      f.PageID,
+				"updated_at":   now,
+			})
+		if ignored.Error != nil {
+			return inserted, refreshed, fmt.Errorf("refresh ignored lint finding %s: %w", f.Fingerprint, ignored.Error)
+		}
+		if ignored.RowsAffected > 0 {
+			refreshed++
+			continue
+		}
+
 		// Reopen path: a previously resolved finding for the same
 		// fingerprint is showing up again. The partial unique index only
 		// covers open rows, so re-opening the old row is legal — and
@@ -184,6 +215,57 @@ func (r *wikiLintFindingRepository) MarkResolved(
 		})
 	if res.Error != nil {
 		return 0, fmt.Errorf("mark lint findings resolved for %s: %w", kbID, res.Error)
+	}
+	return int(res.RowsAffected), nil
+}
+
+// MarkIgnored marks the given findings as deliberately not handled and
+// records why.
+//
+// The reason matters: lint re-detects the same finding every run, so the
+// next person to meet it needs to know that someone already judged it
+// (false positive, accepted as-is, ...) — otherwise they redo the work.
+func (r *wikiLintFindingRepository) MarkIgnored(
+	ctx context.Context, kbID string, fingerprints []string, note string,
+) (int, error) {
+	if len(fingerprints) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Model(&types.WikiLintFinding{}).
+		Where("knowledge_base_id = ? AND fingerprint IN ? AND status = ?",
+			kbID, fingerprints, types.WikiLintFindingOpen).
+		Updates(map[string]interface{}{
+			"status":      types.WikiLintFindingIgnored,
+			"resolved_at": nil,
+			"note":        note,
+			"updated_at":  time.Now(),
+		})
+	if res.Error != nil {
+		return 0, fmt.Errorf("mark lint findings ignored for %s: %w", kbID, res.Error)
+	}
+	return int(res.RowsAffected), nil
+}
+
+// Unignore reopens previously ignored findings. Used when the human
+// changes their mind — or when the problem behind the finding turned
+// out to be worth fixing after all.
+func (r *wikiLintFindingRepository) Unignore(
+	ctx context.Context, kbID string, fingerprints []string,
+) (int, error) {
+	if len(fingerprints) == 0 {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Model(&types.WikiLintFinding{}).
+		Where("knowledge_base_id = ? AND fingerprint IN ? AND status = ?",
+			kbID, fingerprints, types.WikiLintFindingIgnored).
+		Updates(map[string]interface{}{
+			"status":      types.WikiLintFindingOpen,
+			"resolved_at": nil,
+			"note":        "",
+			"updated_at":  time.Now(),
+		})
+	if res.Error != nil {
+		return 0, fmt.Errorf("unignore lint findings for %s: %w", kbID, res.Error)
 	}
 	return int(res.RowsAffected), nil
 }

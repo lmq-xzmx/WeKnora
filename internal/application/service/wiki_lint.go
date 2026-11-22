@@ -577,6 +577,56 @@ func (s *WikiLintService) ListFindings(
 	return s.findingRepo.List(ctx, filter)
 }
 
+// IgnoreFindings marks findings as deliberately not handled and records why.
+//
+// This is the escape hatch the ledger needs: lint is a heuristic checker,
+// so some findings are false positives or intentional. Without a way to
+// say so, those findings sit in the ledger forever AND — because P1-3
+// feeds the open findings back into the ingest prompts — they keep
+// polluting every future compilation. Ignoring them is not cosmetic: it
+// is what stops the loop from feeding on its own noise.
+//
+// The note is the point: the next lint run detects the same finding
+// again, so the reasoning has to live with the row.
+func (s *WikiLintService) IgnoreFindings(
+	ctx context.Context, kbID string, fingerprints []string, note string,
+) (int, error) {
+	if s.findingRepo == nil {
+		return 0, fmt.Errorf("lint findings ledger is not available")
+	}
+	if kbID == "" {
+		return 0, fmt.Errorf("knowledge base id must not be empty")
+	}
+	if len(fingerprints) == 0 {
+		return 0, fmt.Errorf("no findings given")
+	}
+	ignored, err := s.findingRepo.MarkIgnored(ctx, kbID, fingerprints, note)
+	if err != nil {
+		return 0, fmt.Errorf("ignore lint findings: %w", err)
+	}
+	return ignored, nil
+}
+
+// UnignoreFindings reopens previously ignored findings.
+func (s *WikiLintService) UnignoreFindings(
+	ctx context.Context, kbID string, fingerprints []string,
+) (int, error) {
+	if s.findingRepo == nil {
+		return 0, fmt.Errorf("lint findings ledger is not available")
+	}
+	if kbID == "" {
+		return 0, fmt.Errorf("knowledge base id must not be empty")
+	}
+	if len(fingerprints) == 0 {
+		return 0, fmt.Errorf("no findings given")
+	}
+	reopened, err := s.findingRepo.Unignore(ctx, kbID, fingerprints)
+	if err != nil {
+		return 0, fmt.Errorf("unignore lint findings: %w", err)
+	}
+	return reopened, nil
+}
+
 // FindingSummary counts the open findings of a KB per type / severity.
 func (s *WikiLintService) FindingSummary(
 	ctx context.Context, kbID string,

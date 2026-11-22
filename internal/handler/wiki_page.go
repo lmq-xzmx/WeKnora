@@ -1272,6 +1272,61 @@ func (h *WikiPageHandler) ListFindings(c *gin.Context) {
 	c.JSON(http.StatusOK, list)
 }
 
+// UpdateFindingStatus godoc
+// @Summary      Update the status of a lint finding
+// @Description  Marks a lint finding as ignored (with a note saying why) or reopens it. Ignored findings stay out of the ingest backfill.
+// @Tags         Wiki
+// @Accept       json
+// @Produce      json
+// @Param        kb_id        path   string  true   "Knowledge base ID"
+// @Param        fingerprint  path   string  true   "Finding fingerprint"
+// @Param        payload      body   object  true   "Status change: {status: ignored|open, note: string}"
+// @Success      200  {object}  map[string]int
+// @Security     Bearer
+// @Router       /knowledgebase/{kb_id}/wiki/findings/{fingerprint}/status [put]
+func (h *WikiPageHandler) UpdateFindingStatus(c *gin.Context) {
+	kbID, _, err := h.validateWikiKB(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	fingerprint := strings.TrimSpace(c.Param("fingerprint"))
+	if fingerprint == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "fingerprint must not be empty"})
+		return
+	}
+
+	var payload struct {
+		Status string `json:"status"`
+		Note   string `json:"note"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	status := strings.TrimSpace(payload.Status)
+	var changed int
+	switch status {
+	case types.WikiLintFindingIgnored:
+		changed, err = h.lintService.IgnoreFindings(
+			c.Request.Context(), kbID, []string{fingerprint}, strings.TrimSpace(payload.Note),
+		)
+	case types.WikiLintFindingOpen:
+		changed, err = h.lintService.UnignoreFindings(c.Request.Context(), kbID, []string{fingerprint})
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "status must be " + types.WikiLintFindingIgnored + " or " + types.WikiLintFindingOpen,
+		})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"changed": changed})
+}
+
 // FindingsSummary godoc
 // @Summary      Lint findings summary
 // @Description  Count the open lint findings of a knowledge base by type and severity.

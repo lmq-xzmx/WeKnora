@@ -720,6 +720,8 @@ export interface WikiLintFinding {
   severity: 'error' | 'warning' | 'info';
   status: 'open' | 'resolved' | 'ignored';
   description: string;
+  /** 忽略理由（误报 / 有意为之）。只在 ignored 时有值。 */
+  note?: string;
   auto_fixable: boolean;
   fingerprint: string;
   first_seen_at: string;
@@ -853,6 +855,23 @@ export function listWikiConflicts(
   return get(
     `/api/v1/knowledgebase/${kbId}/wiki/conflicts${qs ? `?${qs}` : ''}`,
   ) as Promise<WikiConflictList>;
+}
+
+/**
+ * 把一条 lint 发现标为「忽略」（误报 / 有意为之），或把它恢复为待处理。
+ *
+ * 忽略过的发现不会再被 P1-3 回灌进 ingest 提示词 —— 这是让自维护闭环
+ * 不吃自己噪声的出口。
+ */
+export function updateWikiFindingStatus(
+  kbId: string,
+  fingerprint: string,
+  payload: { status: 'ignored' | 'open'; note?: string },
+) {
+  return put(
+    `/api/v1/knowledgebase/${kbId}/wiki/findings/${fingerprint}/status`,
+    payload,
+  );
 }
 
 export interface WikiRecompileResult {
