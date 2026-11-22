@@ -22,6 +22,7 @@ import { diffWikiLines, type WikiDiffLine } from '@/utils/wikiLineDiff';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
 import DocumentPreview from '@/components/document-preview.vue';
+import DocAnnotator from '@/components/DocAnnotator.vue';
 import DocumentFileIcon from '@/views/knowledge/components/DocumentFileIcon.vue';
 import KnowledgeProcessingTimeline from '@/components/knowledge-processing-timeline.vue';
 import { resolveKnowledgeDownloadFileName } from '@/views/knowledge/knowledgeDownloadFileName';
@@ -715,6 +716,9 @@ renderer.code = function ({ text, lang }) {
   `;
 };
 // 监听 chunks 变化，自动更新合并内容（已改为 computed 属性）
+// mergedContentRef：合并视图里那个渲染正文的元素 —— 批注组件要靠它
+// 给正文块打锚点，所以必须拿到真实 DOM 节点。
+const mergedContentRef = ref<HTMLElement | null>(null);
 const mergedContent = computed(() => {
   const newChunks = props.details?.md;
   if (newChunks && newChunks.length > 0) {
@@ -1853,7 +1857,7 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
             </div>
             <template v-else>
               <div v-if="!mergedContent" class="no_content">{{ $t('common.noData') }}</div>
-              <div v-else class="md-content" v-html="processMarkdown(mergedContent)"></div>
+              <div v-else ref="mergedContentRef" class="md-content" v-html="processMarkdown(mergedContent)"></div>
             </template>
           </div>
 
@@ -2134,6 +2138,16 @@ const handleChunkPageChange = (pageInfo: { current: number }) => {
               :active="viewMode === 'preview'" />
           </div>
         </section>
+
+        <!-- 批注 —— 挂在正文块上的讨论。锚点是块正文的哈希，
+             所以文档被重写、在中间插一段，都不会让已有批注错位。 -->
+        <DocAnnotator
+          v-if="kbId && details?.id && viewMode === 'merged'"
+          :kb-id="kbId"
+          target-type="knowledge"
+          :target-id="details.id"
+          :anchor-root="mergedContentRef"
+        />
       </div>
 
     </t-drawer>

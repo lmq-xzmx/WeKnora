@@ -1,4 +1,24 @@
 export default {
+  docAnnotator: {
+    title: '注釈',
+    openPanel: '注釈パネルを開く',
+    viewNotes: 'この段落の注釈を見る',
+    write: '注釈を書く',
+    placeholder: 'コメントを入力…（Ctrl+Enter で送信）',
+    publish: '投稿',
+    cancel: 'キャンセル',
+    reply: '返信',
+    replyPlaceholder: '返信を入力…',
+    send: '送信',
+    delete: '削除',
+    deleteConfirm: 'この注釈を削除しますか？返信もすべて削除されます。',
+    loading: '注釈を読み込んでいます…',
+    empty: 'まだ注釈がありません。本文の一部を選択してコメントを残してください。',
+    anonymous: '匿名',
+    loadFailed: '注釈の読み込みに失敗しました',
+    submitFailed: '注釈の保存に失敗しました',
+    deleteFailed: '注釈の削除に失敗しました'
+  },
   modelCatalog: {
     "title": "モデルカタログ",
     "description": "モデルカタログは、モデル追加時に選べるモデル一覧と、コンテキスト長や思考対応などの既定値を定義します。ここでの変更はすべてのワークスペースに即時反映されます。",

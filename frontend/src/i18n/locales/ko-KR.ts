@@ -1,4 +1,24 @@
 export default {
+  docAnnotator: {
+    title: '주석',
+    openPanel: '주석 패널 열기',
+    viewNotes: '이 문단의 주석 보기',
+    write: '주석 작성',
+    placeholder: '의견을 입력하세요… (Ctrl+Enter로 전송)',
+    publish: '게시',
+    cancel: '취소',
+    reply: '답글',
+    replyPlaceholder: '답글을 입력하세요…',
+    send: '보내기',
+    delete: '삭제',
+    deleteConfirm: '이 주석을 삭제할까요? 모든 답글도 함께 삭제됩니다.',
+    loading: '주석을 불러오는 중…',
+    empty: '아직 주석이 없습니다. 본문에서 문단의 텍스트를 선택해 의견을 남겨보세요.',
+    anonymous: '익명',
+    loadFailed: '주석을 불러오지 못했습니다',
+    submitFailed: '주석을 저장하지 못했습니다',
+    deleteFailed: '주석을 삭제하지 못했습니다'
+  },
   modelCatalog: {
     "title": "모델 카탈로그",
     "description": "모델 카탈로그는 모델 추가 시 선택할 수 있는 모델 목록과 컨텍스트 창, 추론 지원 여부 같은 기본값을 정의합니다. 여기서 변경하면 모든 워크스페이스에 즉시 적용됩니다.",

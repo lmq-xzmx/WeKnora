@@ -1,4 +1,24 @@
 export default {
+  docAnnotator: {
+    title: 'Notes',
+    openPanel: 'Open the notes panel',
+    viewNotes: 'View notes on this paragraph',
+    write: 'Add note',
+    placeholder: 'Write your comment… (Ctrl+Enter to send)',
+    publish: 'Post',
+    cancel: 'Cancel',
+    reply: 'Reply',
+    replyPlaceholder: 'Write a reply…',
+    send: 'Send',
+    delete: 'Delete',
+    deleteConfirm: 'Delete this note? All of its replies will be deleted too.',
+    loading: 'Loading notes…',
+    empty: 'No notes yet. Select a passage in the text to leave a comment.',
+    anonymous: 'Anonymous',
+    loadFailed: 'Failed to load notes',
+    submitFailed: 'Failed to save the note',
+    deleteFailed: 'Failed to delete the note'
+  },
   modelCatalog: {
     "title": "Model catalog",
     "description": "The model catalog defines which models are offered when adding a model, along with defaults such as context window and reasoning support. Changes here apply to all workspaces immediately.",

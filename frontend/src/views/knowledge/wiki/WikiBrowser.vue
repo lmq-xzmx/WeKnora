@@ -593,6 +593,16 @@
                 @click="handleContentClick">
               </div>
 
+              <!-- 批注 —— 挂在正文块上的讨论。锚点是块正文的哈希，
+                   所以在中间插一段不会让已有批注错位。 -->
+              <DocAnnotator
+                v-if="!editingPage && selectedPage"
+                :kb-id="props.knowledgeBaseId"
+                target-type="wiki_page"
+                :target-id="selectedPage.id"
+                :anchor-root="readerBodyRef"
+              />
+
               <!-- Inline markdown editor (canEdit only). Saves are guarded by
                    the page version captured at edit start; the backend answers
                    409 when someone (or the pipeline) edited in between. -->
@@ -834,6 +844,7 @@ import { RecycleScroller } from 'vue-virtual-scroller'
 import { hydrateProtectedFileImages, sanitizeMarkdownHTML } from '@/utils/security'
 import type { ProtectedFileAccessContext } from '@/utils/protectedFileAccess'
 import picturePreview from '@/components/picture-preview.vue'
+import DocAnnotator from '@/components/DocAnnotator.vue'
 import WikiFolderActions from './WikiFolderActions.vue'
 import WikiRevisionDrawer from './WikiRevisionDrawer.vue'
 import WikiHealthPanel from './WikiHealthPanel.vue'

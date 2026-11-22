@@ -1,4 +1,24 @@
 export default {
+  docAnnotator: {
+    title: '批注',
+    openPanel: '打开批注面板',
+    viewNotes: '查看这段的批注',
+    write: '写批注',
+    placeholder: '写下你的意见…（Ctrl+Enter 发送）',
+    publish: '发布',
+    cancel: '取消',
+    reply: '回复',
+    replyPlaceholder: '写下你的回复…',
+    send: '发送',
+    delete: '删除',
+    deleteConfirm: '删除这条批注？它的所有回复也会一起删除。',
+    loading: '正在读取批注…',
+    empty: '还没有批注。在正文里选中一段话，就能写下你的意见。',
+    anonymous: '匿名',
+    loadFailed: '批注读取失败',
+    submitFailed: '批注保存失败',
+    deleteFailed: '批注删除失败'
+  },
   modelCatalog: {
     "title": "模型目录",
     "description": "模型目录决定添加模型时可选的模型列表，以及上下文窗口、是否支持思考等默认参数。在这里修改后，所有空间立即生效。",
