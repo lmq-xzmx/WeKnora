@@ -180,3 +180,40 @@ export async function getDocNoteConfig(kbId: string): Promise<DocNoteConfig> {
   )
   return res?.data as DocNoteConfig
 }
+
+/**
+ * 一处被多人独立指出的问题。
+ *
+ * 一条批注是边缘情况；三个人在**同一处**各自留下批注，是语料的系统性
+ * 缺陷。这个信号只有聚合之后才看得见。
+ */
+export interface DocNoteGap {
+  target_type: string
+  target_id: string
+  block_id: string
+  quote: string
+  /** 有多少条独立批注指向这里。 */
+  count: number
+  /** 种类分布。 */
+  kinds: Record<string, number>
+  notes: DocNote[]
+}
+
+interface GapsResponse {
+  success: boolean
+  data: { gaps: DocNoteGap[] }
+}
+
+/** 批注缺口报告：被多人独立指出的同一处问题。 */
+export async function listDocNoteGaps(
+  kbId: string,
+  threshold?: number,
+): Promise<DocNoteGap[]> {
+  const query = new URLSearchParams()
+  if (threshold) query.set('threshold', String(threshold))
+  const qs = query.toString()
+  const res = await get<GapsResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/gaps${qs ? `?${qs}` : ''}`,
+  )
+  return res?.data?.gaps ?? []
+}

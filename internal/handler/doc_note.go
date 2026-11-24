@@ -345,3 +345,44 @@ func (h *DocNoteHandler) GetDocNoteConfig(c *gin.Context) {
 		"data":    cfg,
 	})
 }
+
+// listDocNoteGapsRequest is the query for the knowledge-gap report.
+type listDocNoteGapsRequest struct {
+	Threshold int `json:"threshold" form:"threshold"`
+}
+
+// ListDocNoteGaps godoc
+// @Summary      批注缺口报告
+// @Description  聚合出「被多人独立指出的同一处问题」，区别于单条批注
+// @Tags         文档批注
+// @Produce      json
+// @Param        id        path      string  true   "知识库ID"
+// @Param        threshold query     int     false  "多少条批注算一个缺口，0 表示用知识库配置"
+// @Success      200       {object}  map[string]interface{}
+// @Failure      400       {object}  errors.AppError
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/doc-notes/gaps [get]
+func (h *DocNoteHandler) ListDocNoteGaps(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+
+	var req listDocNoteGapsRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		logger.Error(ctx, "Failed to bind doc note gaps query", err)
+		c.Error(errors.NewBadRequestError("请求参数不合法").WithDetails(err.Error()))
+		return
+	}
+
+	gaps, err := h.noteService.ListGaps(ctx, kbID, req.Threshold)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID})
+		c.Error(err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"gaps": gaps},
+	})
+}

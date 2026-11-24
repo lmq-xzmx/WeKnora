@@ -179,3 +179,26 @@ type DocNoteInput struct {
 	// Content is the annotation body.
 	Content string `json:"content"`
 }
+
+// DocNoteGap 是一处被多人独立指出的问题。
+//
+// 一条批注是边缘情况：可能是某个人对某段文字的个人偏好。三个人各自
+// 在同一处留下批注，是另一回事——那说明语料本身在那里有缺陷，而且
+// 缺陷让不止一个人察觉到了。
+//
+// 把这类信号从「一堆批注」里挑出来，是让批注从讨论变成洞察的关键。
+type DocNoteGap struct {
+	// TargetType / TargetID 指出问题出在哪个内容的哪个对象上。
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	// BlockID 是被指出问题的那个块；没有锚点时为空。
+	BlockID string `json:"block_id"`
+	// Quote 是被指出问题的原文摘录。
+	Quote string `json:"quote"`
+	// Count 是有多少条独立批注指向这里。
+	Count int `json:"count"`
+	// Kinds 是这些批注的种类分布。
+	Kinds map[string]int `json:"kinds"`
+	// Notes 是这些批注本身，最早的在前。
+	Notes []*DocNote `json:"notes"`
+}

@@ -117,4 +117,7 @@ type DocNoteService interface {
 	PromoteNote(ctx context.Context, kbID string, id string) (*types.DocNote, error)
 	// Config returns the annotation switches of a knowledge base.
 	Config(ctx context.Context, kbID string) (*types.DocNoteConfig, error)
+	// ListGaps returns the places where several annotations independently
+	// pointed at the same thing.
+	ListGaps(ctx context.Context, kbID string, threshold int) ([]*types.DocNoteGap, error)
 }

@@ -44,6 +44,8 @@ func RegisterDocNoteRoutes(r *gin.RouterGroup, noteHandler *handler.DocNoteHandl
 		// The switches decide which actions the UI offers, so the UI needs
 		// to read them.
 		docNotesRead.GET("/config", g.Viewer(), g.KBAccessRead("id"), noteHandler.GetDocNoteConfig)
+		// 缺口报告：把「一堆批注」读成「几处系统性缺陷」。
+		docNotesRead.GET("/gaps", g.Viewer(), g.KBAccessRead("id"), noteHandler.ListDocNoteGaps)
 
 		// Closing a note is a reviewer's judgement, not a content change:
 		// it keeps the discussion and stops it being work. Viewer-level

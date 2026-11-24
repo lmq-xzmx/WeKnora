@@ -97,6 +97,9 @@
     <!-- 冲突登记簿（P2-2） -->
     <WikiConflictRegister :knowledge-base-id="knowledgeBaseId" />
 
+    <!-- 批注待办：人工写在正文上的意见，以及被多人独立指出的同一处问题 -->
+    <DocNoteQueuePanel :knowledge-base-id="knowledgeBaseId" />
+
     <!-- 问题清单 -->
     <div class="health-section-title">
       {{ T.findingsTitle }} ({{ findings.length }})
@@ -176,6 +179,7 @@ import {
 } from '@/api/knowledge-base'
 import { listWikiPages } from '@/api/wiki'
 import WikiConflictRegister from './WikiConflictRegister.vue'
+import DocNoteQueuePanel from './DocNoteQueuePanel.vue'
 
 /**
  * Wiki 健康面板（台账 + 发布闸门）。
