@@ -30,3 +30,13 @@ test('shows a post-create hint after the first successful save', () => {
   assert.match(source, /settings-footer-note/)
   assert.match(source, /knowledgeEditor\.postCreateHint\.followUpDesc/)
 })
+
+test('editing keeps the publication gate and the annotation switches', () => {
+  // 后端把 wiki_config 整体覆盖：编辑时少带一个字段，那个设置就归零。
+  // 「需人工审核后发布」曾经就是这样被悄悄抹掉的。
+  const editBranch = source.match(/updateConfig\.wiki_config = \{([\s\S]*?)\n {10}\}/)?.[1]
+
+  assert.ok(editBranch, 'expected to find the edit-mode wiki_config payload')
+  assert.match(editBranch, /require_review: formData\.value\.wikiConfig\.requireReview \|\| false/)
+  assert.match(editBranch, /doc_note_config: \{ \.\.\.DEFAULT_DOC_NOTE_CONFIG/)
+})

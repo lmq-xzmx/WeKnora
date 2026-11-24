@@ -1540,6 +1540,9 @@ const doSubmit = async () => {
         updateConfig.wiki_config = {
           synthesis_model_id: formData.value.modelConfig?.wikiSynthesisModelId || '',
           max_pages_per_ingest: formData.value.wikiConfig.maxPagesPerIngest || 0,
+          // 后端把 wiki_config 整体覆盖，不带这个字段就会把「需人工审核后
+          // 发布」悄悄抹成关。
+          require_review: formData.value.wikiConfig.requireReview || false,
           extraction_granularity: formData.value.wikiConfig.extractionGranularity || 'standard',
           content_instructions: formData.value.wikiConfig.contentInstructions || '',
           extraction_instructions: formData.value.wikiConfig.extractionInstructions || '',
