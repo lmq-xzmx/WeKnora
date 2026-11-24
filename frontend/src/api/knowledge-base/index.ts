@@ -125,6 +125,11 @@ export function createKnowledgeBase(data: {
      * Off by default — existing knowledge bases keep auto-publishing.
      */
     require_review?: boolean;
+    /**
+     * Annotation switches. Absent means "not configured", which the
+     * backend fills in with its defaults.
+     */
+    doc_note_config?: DocNoteConfig;
   };
   indexing_strategy?: {
     vector_enabled: boolean;
@@ -135,6 +140,110 @@ export function createKnowledgeBase(data: {
 }) {
   return post(`/api/v1/knowledge-bases`, data);
 }
+
+/**
+ * 批注功能的开关集合。
+ *
+ * 每一个开关都对应链路上的一环，可以按知识库的用途单独打开或关闭。
+ * 后端对未配置的字段会填默认值，所以前端不需要给全。
+ */
+export interface DocNoteConfig {
+  /** 总开关。关闭后不显示批注入口，也拒绝写入。 */
+  enabled?: boolean;
+  /** 只读成员是否可以写批注。 */
+  allow_viewer_write?: boolean;
+  /** 允许创建的批注种类。留空表示全部允许。 */
+  allowed_kinds?: DocNoteKind[];
+  /** 每人每分钟写批注上限。0 表示用后端默认值。 */
+  rate_limit_per_minute?: number;
+
+  /** 转正总开关：把批注变成知识库里的源文档。 */
+  promote_enabled?: boolean;
+  /** 转正是否要求对知识库有写权限。 */
+  promote_require_write?: boolean;
+  /** 允许转正的批注种类。留空表示「纠错」和「补充事实」。 */
+  promote_allowed_kinds?: DocNoteKind[];
+  /** 转正的落点：knowledge（进知识库本体）/ wiki_page（定向挂到那一页）。 */
+  promote_targets?: ('knowledge' | 'wiki_page')[];
+  /** 转正后是否成为一等源文档（可检索、影响问答）。 */
+  promote_as_first_class_source?: boolean;
+  /** 转正后是否定向挂到被批注的那一页。 */
+  promote_direct_to_page?: boolean;
+  /** 转正后是否自动把该页标记为待重编译。 */
+  auto_recompile?: boolean;
+  /** 每人每分钟转正上限。 */
+  promote_rate_limit_per_minute?: number;
+
+  /** 是否把转正内容注入 wiki 编译。 */
+  injection_enabled?: boolean;
+  /** 注入通道：addition（作为源材料）/ instructions（作为该页指令）/ 两者。 */
+  injection_channel?: 'addition' | 'instructions' | 'addition+instructions';
+  /** 每页最多注入多少条。 */
+  injection_max_per_page?: number;
+  /** 注入时是否带上被批注的原文。 */
+  injection_include_quote?: boolean;
+  /** 注入导致的改写是否必须经过审批。 */
+  injection_require_review?: boolean;
+
+  /** 正文被改写后是否自动重挂载批注锚点。 */
+  reanchor_enabled?: boolean;
+  /** 重挂载的相似度阈值。 */
+  reanchor_similarity?: number;
+  /** 改写后是否自动关闭批注。 */
+  auto_resolve_on_rewrite?: boolean;
+
+  /** 是否显示批注待办面板。 */
+  panel_enabled?: boolean;
+  /** 待办面板范围：page（当前页）/ knowledge_base（整库）。 */
+  panel_scope?: 'page' | 'knowledge_base';
+
+  /** 是否生成知识缺口报告。 */
+  gap_report_enabled?: boolean;
+  /** 多少条批注指向同一处才算一个缺口。 */
+  gap_report_threshold?: number;
+}
+
+/** 批注种类。 */
+export type DocNoteKind = 'comment' | 'correction' | 'fact' | 'question';
+
+/**
+ * 批注开关的默认值。
+ *
+ * 必须始终随配置一起提交：后端把 wiki_config 当成一个整体 JSON 存，
+ * 少传一个字段就等于把它关掉。空对象会让「启用批注」变成 false，
+ * 于是保存一次知识库设置就把批注悄悄关了。
+ */
+export const DEFAULT_DOC_NOTE_CONFIG: Required<DocNoteConfig> = {
+  enabled: true,
+  allow_viewer_write: true,
+  allowed_kinds: ['comment', 'correction', 'fact', 'question'],
+  rate_limit_per_minute: 30,
+
+  promote_enabled: false,
+  promote_require_write: true,
+  promote_allowed_kinds: ['correction', 'fact'],
+  promote_targets: ['wiki_page'],
+  promote_as_first_class_source: false,
+  promote_direct_to_page: true,
+  auto_recompile: false,
+  promote_rate_limit_per_minute: 10,
+
+  injection_enabled: false,
+  injection_channel: 'addition+instructions',
+  injection_max_per_page: 5,
+  injection_include_quote: true,
+  injection_require_review: false,
+
+  reanchor_enabled: true,
+  reanchor_similarity: 0.8,
+  auto_resolve_on_rewrite: false,
+
+  panel_enabled: true,
+  panel_scope: 'page',
+
+  gap_report_enabled: false,
+  gap_report_threshold: 3,
+};
 
 export function getKnowledgeBaseById(id: string, options?: { agent_id?: string; agent_source_tenant_id?: string }) {
   const query = new URLSearchParams();
@@ -159,6 +268,8 @@ export function updateKnowledgeBase(id: string, data: {
       extraction_instructions?: string;
       /** Hold freshly generated pages in 'draft' until a human publishes them. */
       require_review?: boolean;
+      /** Annotation switches. */
+      doc_note_config?: DocNoteConfig;
     };
     auto_tag_config?: { enabled: boolean; model_id?: string; max_tags?: number; skip_if_tagged?: boolean };
     profile_config?: KnowledgeBaseProfileConfig;

@@ -1,4 +1,5 @@
-import { get, post, del } from '@/utils/request'
+import { get, post, put, del } from '@/utils/request'
+import type { DocNoteConfig } from '@/api/knowledge-base'
 
 /**
  * 文档批注 —— 挂在「块」上的讨论。
@@ -10,6 +11,12 @@ import { get, post, del } from '@/utils/request'
 
 /** 批注目标类型。 */
 export type DocNoteTargetType = 'knowledge' | 'wiki_page'
+
+/** 批注种类。 */
+export type DocNoteKind = 'comment' | 'correction' | 'fact' | 'question'
+
+/** 批注状态。 */
+export type DocNoteStatus = 'open' | 'promoted' | 'resolved' | 'stale'
 
 export interface DocNote {
   id: string
@@ -24,6 +31,18 @@ export interface DocNote {
   start_offset: number
   end_offset: number
   content: string
+  /** 种类：评论 / 纠错 / 补充事实 / 提问 */
+  kind: DocNoteKind
+  /** 生命周期状态 */
+  status: DocNoteStatus
+  /** 被批注块的正文快照，用于正文改写后重新定位 */
+  anchor_text: string
+  /** 转正后生成的源文档 id；空表示还没转正 */
+  promoted_knowledge_id: string
+  /** 转正时定向到的 wiki 页 slug */
+  promoted_target_slug: string
+  /** 重新定位前的旧锚点 id */
+  reanchored_from: string
   /** 主题批注 id；空表示这是主题本身 */
   parent_id: string
   user_id: string
@@ -47,6 +66,16 @@ interface NoteResponse {
   data: DocNote
 }
 
+interface QueueResponse {
+  success: boolean
+  data: { notes: DocNote[] }
+}
+
+interface ConfigResponse {
+  success: boolean
+  data: DocNoteConfig
+}
+
 /** 读取某个文档的全部批注（主题 + 回复，按讨论发生顺序）。 */
 export async function listDocNotes(
   kbId: string,
@@ -64,10 +93,12 @@ export async function listDocNotes(
 export async function createDocNote(
   kbId: string,
   payload: {
+    kind?: DocNoteKind
     target_type: DocNoteTargetType
     target_id: string
     block_id: string
     quote: string
+    anchor_text?: string
     start_offset: number
     end_offset: number
     content: string
@@ -98,4 +129,54 @@ export async function deleteDocNote(kbId: string, noteId: string): Promise<void>
   await del(
     `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/${encodeURIComponent(noteId)}`,
   )
+}
+
+/** 整个知识库的批注待办清单（跨页面）。 */
+export async function listKBNotes(
+  kbId: string,
+  params?: { status?: DocNoteStatus | ''; limit?: number },
+): Promise<DocNote[]> {
+  const query = new URLSearchParams()
+  if (params?.status) query.set('status', params.status)
+  if (params?.limit) query.set('limit', String(params.limit))
+  const qs = query.toString()
+  const res = await get<QueueResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/queue${qs ? `?${qs}` : ''}`,
+  )
+  return res?.data?.notes ?? []
+}
+
+/** 把批注标记为已解决，或重新打开。 */
+export async function updateDocNoteStatus(
+  kbId: string,
+  noteId: string,
+  status: DocNoteStatus,
+): Promise<DocNote> {
+  const res = await put<NoteResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/${encodeURIComponent(noteId)}/status`,
+    { status },
+  )
+  return res.data
+}
+
+/**
+ * 转正：把一条批注变成知识库里的源文档。
+ *
+ * 转正之后它不再只是讨论，而是进入正常管线：可检索、影响问答、可被编译引用。
+ * 重复调用是幂等的，不会产生第二篇文档。
+ */
+export async function promoteDocNote(kbId: string, noteId: string): Promise<DocNote> {
+  const res = await post<NoteResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/${encodeURIComponent(noteId)}/promote`,
+    {},
+  )
+  return res.data
+}
+
+/** 读取该知识库的批注开关，前端据此显示可用的操作。 */
+export async function getDocNoteConfig(kbId: string): Promise<DocNoteConfig> {
+  const res = await get<ConfigResponse>(
+    `/api/v1/knowledge-bases/${encodeURIComponent(kbId)}/doc-notes/config`,
+  )
+  return res?.data as DocNoteConfig
 }

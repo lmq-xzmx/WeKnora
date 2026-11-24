@@ -13,10 +13,17 @@ import (
 
 // docNoteService implements DocNoteService.
 type docNoteService struct {
-	kbService     interfaces.KnowledgeBaseService
-	repo          interfaces.DocNoteRepository
-	userService   interfaces.UserService
+	kbService      interfaces.KnowledgeBaseService
+	repo           interfaces.DocNoteRepository
+	userService    interfaces.UserService
 	kbShareService interfaces.KBShareService
+	// knowledgeService creates the source document an annotation is
+	// promoted into. It is only used on the promotion path; ordinary
+	// annotations never touch it.
+	knowledgeService interfaces.KnowledgeService
+	// wikiPageService attaches a promoted annotation to the wiki page it
+	// was written on, so the next compilation of that page sees it.
+	wikiPageService interfaces.WikiPageService
 }
 
 // NewDocNoteService creates a new annotation service.
@@ -25,12 +32,16 @@ func NewDocNoteService(
 	repo interfaces.DocNoteRepository,
 	userService interfaces.UserService,
 	kbShareService interfaces.KBShareService,
+	knowledgeService interfaces.KnowledgeService,
+	wikiPageService interfaces.WikiPageService,
 ) (interfaces.DocNoteService, error) {
 	return &docNoteService{
-		kbService:      kbService,
-		repo:           repo,
-		userService:    userService,
-		kbShareService: kbShareService,
+		kbService:        kbService,
+		repo:             repo,
+		userService:      userService,
+		kbShareService:   kbShareService,
+		knowledgeService: knowledgeService,
+		wikiPageService:  wikiPageService,
 	}, nil
 }
 
@@ -43,6 +54,11 @@ const (
 	docNoteMaxContent = 4000
 	docNoteMaxQuote   = 500
 	docNoteMaxBlockID = 64
+	// docNoteMaxAnchorText caps the stored snapshot of the annotated
+	// block. The snapshot exists only so a note can be re-attached after
+	// the text is rewritten; a full paragraph is plenty, and an unbounded
+	// snapshot would duplicate the document inside every note.
+	docNoteMaxAnchorText = 2000
 )
 
 // docNoteRateWindow is the sliding window used by the write rate limit.
@@ -107,52 +123,74 @@ func (s *docNoteService) ListThreads(
 func (s *docNoteService) CreateNote(
 	ctx context.Context,
 	kbID string,
-	targetType string,
-	targetID string,
-	blockID string,
-	quote string,
-	startOffset int,
-	endOffset int,
-	content string,
+	input *types.DocNoteInput,
 ) (*types.DocNote, error) {
-	tenantID, err := s.resolveTarget(ctx, kbID, targetType, targetID)
+	if input == nil {
+		return nil, apperrors.NewBadRequestError("批注内容不能为空")
+	}
+	tenantID, err := s.resolveTarget(ctx, kbID, input.TargetType, input.TargetID)
 	if err != nil {
 		return nil, err
 	}
 
-	content = strings.TrimSpace(content)
+	cfg, err := s.Config(ctx, kbID)
+	if err != nil {
+		return nil, err
+	}
+	if !cfg.Enabled {
+		return nil, apperrors.NewForbiddenError("该知识库未启用批注")
+	}
+
+	content := strings.TrimSpace(input.Content)
 	if content == "" {
 		return nil, apperrors.NewBadRequestError("批注内容不能为空")
 	}
 	if len(content) > docNoteMaxContent {
 		return nil, apperrors.NewBadRequestError("批注内容过长")
 	}
+
+	kind := strings.ToLower(strings.TrimSpace(input.Kind))
+	if kind == "" {
+		kind = types.DocNoteKindComment
+	}
+	if !cfg.IsKindAllowed(kind) {
+		return nil, apperrors.NewBadRequestError("该知识库不允许这类批注")
+	}
+
+	quote := input.Quote
 	if len(quote) > docNoteMaxQuote {
 		quote = quote[:docNoteMaxQuote]
 	}
-	blockID = strings.TrimSpace(blockID)
+	blockID := strings.TrimSpace(input.BlockID)
 	if len(blockID) > docNoteMaxBlockID {
 		blockID = blockID[:docNoteMaxBlockID]
+	}
+	anchorText := input.AnchorText
+	if len(anchorText) > docNoteMaxAnchorText {
+		anchorText = anchorText[:docNoteMaxAnchorText]
 	}
 
 	userID, ok := types.UserIDFromContext(ctx)
 	if !ok {
 		return nil, apperrors.NewUnauthorizedError("请先登录")
 	}
-	if err := s.checkRateLimit(ctx, tenantID, userID); err != nil {
+	if err := s.checkRateLimit(ctx, tenantID, userID, cfg.RateLimitPerMinute); err != nil {
 		return nil, err
 	}
 
 	note := &types.DocNote{
 		TenantID:        tenantID,
 		KnowledgeBaseID: kbID,
-		TargetType:      targetType,
-		TargetID:        targetID,
+		TargetType:      input.TargetType,
+		TargetID:        input.TargetID,
 		BlockID:         blockID,
 		Quote:           quote,
-		StartOffset:     startOffset,
-		EndOffset:       endOffset,
+		AnchorText:      anchorText,
+		StartOffset:     input.StartOffset,
+		EndOffset:       input.EndOffset,
 		Content:         content,
+		Kind:            kind,
+		Status:          types.DocNoteStatusOpen,
 		UserID:          userID,
 		UserName:        s.displayName(ctx, userID),
 	}
@@ -197,7 +235,7 @@ func (s *docNoteService) ReplyToNote(
 		// UI does not render. Point the caller at the thread root instead.
 		return nil, apperrors.NewBadRequestError("请回复到主题批注")
 	}
-	if err := s.checkRateLimit(ctx, root.TenantID, userID); err != nil {
+	if err := s.checkRateLimit(ctx, root.TenantID, userID, 0); err != nil {
 		return nil, err
 	}
 
@@ -208,9 +246,12 @@ func (s *docNoteService) ReplyToNote(
 		TargetID:        root.TargetID,
 		BlockID:         root.BlockID,
 		Quote:           root.Quote,
+		AnchorText:      root.AnchorText,
 		StartOffset:     root.StartOffset,
 		EndOffset:       root.EndOffset,
 		Content:         content,
+		Kind:            types.DocNoteKindComment,
+		Status:          types.DocNoteStatusOpen,
 		ParentID:        root.ID,
 		UserID:          userID,
 		UserName:        s.displayName(ctx, userID),
@@ -261,7 +302,19 @@ func (s *docNoteService) effectiveTenant(ctx context.Context, kbID string) uint6
 }
 
 // checkRateLimit rejects a write when the user has been writing too fast.
-func (s *docNoteService) checkRateLimit(ctx context.Context, tenantID uint64, userID string) error {
+//
+// limit is the per-window allowance; a non-positive value falls back to
+// the built-in default so a misconfigured knowledge base cannot end up
+// with an unlimited budget.
+func (s *docNoteService) checkRateLimit(
+	ctx context.Context,
+	tenantID uint64,
+	userID string,
+	limit int,
+) error {
+	if limit <= 0 {
+		limit = docNoteRateLimit
+	}
 	since := time.Now().Add(-docNoteRateWindow).Unix()
 	count, err := s.repo.CountCreatedSince(ctx, tenantID, userID, since)
 	if err != nil {
@@ -269,7 +322,7 @@ func (s *docNoteService) checkRateLimit(ctx context.Context, tenantID uint64, us
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"user_id": userID})
 		return nil
 	}
-	if count >= docNoteRateLimit {
+	if count >= int64(limit) {
 		return apperrors.NewTooManyRequestsError("写得太快了，歇一下再写")
 	}
 	return nil

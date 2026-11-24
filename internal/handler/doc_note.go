@@ -5,6 +5,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	secutils "github.com/Tencent/WeKnora/internal/utils"
 	"github.com/gin-gonic/gin"
@@ -33,10 +34,12 @@ type listDocNotesRequest struct {
 
 // createDocNoteRequest is the body for creating a root note.
 type createDocNoteRequest struct {
+	Kind        string `json:"kind"`
 	TargetType  string `json:"target_type"`
 	TargetID    string `json:"target_id"`
 	BlockID     string `json:"block_id"`
 	Quote       string `json:"quote"`
+	AnchorText  string `json:"anchor_text"`
 	StartOffset int    `json:"start_offset"`
 	EndOffset   int    `json:"end_offset"`
 	Content     string `json:"content"`
@@ -110,17 +113,17 @@ func (h *DocNoteHandler) CreateDocNote(c *gin.Context) {
 		return
 	}
 
-	note, err := h.noteService.CreateNote(
-		ctx,
-		kbID,
-		secutils.SanitizeForLog(req.TargetType),
-		secutils.SanitizeForLog(req.TargetID),
-		secutils.SanitizeForLog(req.BlockID),
-		req.Quote,
-		req.StartOffset,
-		req.EndOffset,
-		req.Content,
-	)
+	note, err := h.noteService.CreateNote(ctx, kbID, &types.DocNoteInput{
+		Kind:        secutils.SanitizeForLog(req.Kind),
+		TargetType:  secutils.SanitizeForLog(req.TargetType),
+		TargetID:    secutils.SanitizeForLog(req.TargetID),
+		BlockID:     secutils.SanitizeForLog(req.BlockID),
+		Quote:       req.Quote,
+		AnchorText:  req.AnchorText,
+		StartOffset: req.StartOffset,
+		EndOffset:   req.EndOffset,
+		Content:     req.Content,
+	})
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID})
 		c.Error(err)
@@ -196,4 +199,149 @@ func (h *DocNoteHandler) DeleteDocNote(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// listKBNotesRequest is the query for the knowledge-base-wide work queue.
+type listKBNotesRequest struct {
+	Status string `json:"status" form:"status"`
+	Limit  int    `json:"limit"  form:"limit"`
+}
+
+// updateDocNoteStatusRequest is the body for closing or re-opening a note.
+type updateDocNoteStatusRequest struct {
+	Status string `json:"status"`
+}
+
+// ListKBDocNotes godoc
+// @Summary      批注待办清单
+// @Description  返回整个知识库中尚未处理的批注（跨页面），供复核人员使用
+// @Tags         文档批注
+// @Produce      json
+// @Param        id     path      string  true   "知识库ID"
+// @Param        status query     string  false  "按状态过滤(open|stale|resolved|promoted)，空为全部"
+// @Param        limit  query     int     false  "最多返回条数，默认 200"
+// @Success      200    {object}  map[string]interface{}
+// @Failure      400    {object}  errors.AppError
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/doc-notes/queue [get]
+func (h *DocNoteHandler) ListKBDocNotes(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+
+	var req listKBNotesRequest
+	if err := c.ShouldBindQuery(&req); err != nil {
+		logger.Error(ctx, "Failed to bind doc note queue query", err)
+		c.Error(errors.NewBadRequestError("请求参数不合法").WithDetails(err.Error()))
+		return
+	}
+
+	notes, err := h.noteService.ListKBNotes(ctx, kbID, secutils.SanitizeForLog(req.Status), req.Limit)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID})
+		c.Error(err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    gin.H{"notes": notes},
+	})
+}
+
+// UpdateDocNoteStatus godoc
+// @Summary      更新批注状态
+// @Description  把批注标记为已解决，或重新打开
+// @Tags         文档批注
+// @Accept       json
+// @Produce      json
+// @Param        id       path  string  true  "知识库ID"
+// @Param        note_id  path  string  true  "批注ID"
+// @Param        body     body  object  true  "目标状态"
+// @Success      200      {object}  map[string]interface{}
+// @Failure      400      {object}  errors.AppError
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/doc-notes/{note_id}/status [put]
+func (h *DocNoteHandler) UpdateDocNoteStatus(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+	noteID := secutils.SanitizeForLog(c.Param("note_id"))
+
+	var req updateDocNoteStatusRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Error(ctx, "Failed to bind doc note status payload", err)
+		c.Error(errors.NewBadRequestError("请求参数不合法").WithDetails(err.Error()))
+		return
+	}
+
+	note, err := h.noteService.UpdateNoteStatus(ctx, kbID, noteID, secutils.SanitizeForLog(req.Status))
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"note_id": noteID})
+		c.Error(err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    note,
+	})
+}
+
+// PromoteDocNote godoc
+// @Summary      批注转正
+// @Description  把一条批注转成知识库里的源文档，使其进入正常检索与编译管线
+// @Tags         文档批注
+// @Produce      json
+// @Param        id       path  string  true  "知识库ID"
+// @Param        note_id  path  string  true  "批注ID"
+// @Success      200      {object}  map[string]interface{}
+// @Failure      400      {object}  errors.AppError
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/doc-notes/{note_id}/promote [post]
+func (h *DocNoteHandler) PromoteDocNote(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+	noteID := secutils.SanitizeForLog(c.Param("note_id"))
+
+	note, err := h.noteService.PromoteNote(ctx, kbID, noteID)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"note_id": noteID})
+		c.Error(err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    note,
+	})
+}
+
+// GetDocNoteConfig godoc
+// @Summary      读取批注配置
+// @Description  返回该知识库的批注开关设置，前端据此显示可用的操作
+// @Tags         文档批注
+// @Produce      json
+// @Param        id  path  string  true  "知识库ID"
+// @Success      200  {object}  map[string]interface{}
+// @Failure      400  {object}  errors.AppError
+// @Security     Bearer
+// @Security     ApiKeyAuth
+// @Router       /knowledge-bases/{id}/doc-notes/config [get]
+func (h *DocNoteHandler) GetDocNoteConfig(c *gin.Context) {
+	ctx := c.Request.Context()
+	kbID := secutils.SanitizeForLog(c.Param("id"))
+
+	cfg, err := h.noteService.Config(ctx, kbID)
+	if err != nil {
+		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID})
+		c.Error(err)
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data":    cfg,
+	})
 }

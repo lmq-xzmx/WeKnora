@@ -36,5 +36,24 @@ func RegisterDocNoteRoutes(r *gin.RouterGroup, noteHandler *handler.DocNoteHandl
 		docNotes.POST("", g.Viewer(), g.KBAccessRead("id"), noteHandler.CreateDocNote)
 		docNotes.POST("/:note_id/replies", g.Viewer(), g.KBAccessRead("id"), noteHandler.ReplyDocNote)
 		docNotes.DELETE("/:note_id", g.Viewer(), g.KBAccessRead("id"), noteHandler.DeleteDocNote)
+
+		// The work queue is a cross-page view: "what still needs
+		// attention in this knowledge base". It reads the same rows the
+		// per-target list reads, so it carries the same read guard.
+		docNotesRead.GET("/queue", g.Viewer(), g.KBAccessRead("id"), noteHandler.ListKBDocNotes)
+		// The switches decide which actions the UI offers, so the UI needs
+		// to read them.
+		docNotesRead.GET("/config", g.Viewer(), g.KBAccessRead("id"), noteHandler.GetDocNoteConfig)
+
+		// Closing a note is a reviewer's judgement, not a content change:
+		// it keeps the discussion and stops it being work. Viewer-level
+		// access is therefore enough.
+		docNotes.PUT("/:note_id/status", g.Viewer(), g.KBAccessRead("id"), noteHandler.UpdateDocNoteStatus)
+
+		// Promotion turns a note into shared knowledge, so it needs write
+		// access — but whether it needs it is a per-knowledge-base switch
+		// (PromoteRequireWrite), so the check lives in the service rather
+		// than in a static route guard.
+		docNotes.POST("/:note_id/promote", g.Viewer(), g.KBAccessRead("id"), noteHandler.PromoteDocNote)
 	}
 }

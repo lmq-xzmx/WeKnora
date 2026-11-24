@@ -134,6 +134,20 @@
               />
             </div>
 
+            <!-- 批注与反馈开关：批注链路的每一环都可单独开关 -->
+            <div v-if="!isFAQ" class="form-item">
+              <label class="form-label">批注与反馈</label>
+              <p class="form-tip">
+                批注是「人想说、但系统没有接收通道」的那条通道。这里可以按知识库的用途，
+                分别打开或关闭写批注、转正、注入编译、锚点重挂载等每一环。
+              </p>
+              <DocNoteConfigPanel
+                v-if="formData.wikiConfig"
+                :model-value="formData.wikiConfig.docNoteConfig"
+                @update:model-value="(v) => (formData.wikiConfig.docNoteConfig = v)"
+              />
+            </div>
+
             <div class="form-item" data-guide="kb-create-name">
               <label class="form-label required">{{ $t('knowledgeEditor.basic.nameLabel') }}</label>
               <t-input
@@ -516,6 +530,8 @@ import {
   type KnowledgeBaseProfile,
 } from '@/api/knowledge-base'
 import { updateKBConfig, type KBModelConfigRequest } from '@/api/initialization'
+import DocNoteConfigPanel from './DocNoteConfigPanel.vue'
+import { DEFAULT_DOC_NOTE_CONFIG, type DocNoteConfig } from '@/api/knowledge-base'
 import { useChatResourcesStore } from '@/stores/chatResources'
 import { selectInitialModelId } from '@/utils/modelDefaults'
 import { copyWithToast } from '@/utils/clipboard'
@@ -860,6 +876,7 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
       extractionGranularity: 'standard' as 'focused' | 'standard' | 'exhaustive',
       contentInstructions: '',
       extractionInstructions: '',
+      docNoteConfig: {} as DocNoteConfig,
     },
     indexingStrategy: {
       vectorEnabled: true,
@@ -1013,6 +1030,7 @@ const loadKBData = async (
         ) as 'focused' | 'standard' | 'exhaustive',
         contentInstructions: kb.wiki_config?.content_instructions || '',
         extractionInstructions: kb.wiki_config?.extraction_instructions || '',
+        docNoteConfig: { ...(kb.wiki_config?.doc_note_config || {}) },
       },
       indexingStrategy: {
         vectorEnabled: kb.indexing_strategy?.vector_enabled ?? true,
@@ -1419,6 +1437,7 @@ const buildSubmitData = () => {
       extraction_granularity: formData.value.wikiConfig?.extractionGranularity || 'standard',
       content_instructions: formData.value.wikiConfig?.contentInstructions || '',
       extraction_instructions: formData.value.wikiConfig?.extractionInstructions || '',
+      doc_note_config: { ...DEFAULT_DOC_NOTE_CONFIG, ...(formData.value.wikiConfig?.docNoteConfig || {}) },
     }
   }
 
@@ -1524,6 +1543,7 @@ const doSubmit = async () => {
           extraction_granularity: formData.value.wikiConfig.extractionGranularity || 'standard',
           content_instructions: formData.value.wikiConfig.contentInstructions || '',
           extraction_instructions: formData.value.wikiConfig.extractionInstructions || '',
+          doc_note_config: { ...DEFAULT_DOC_NOTE_CONFIG, ...(formData.value.wikiConfig.docNoteConfig || {}) },
         }
       }
       if (formData.value.type !== 'faq') {

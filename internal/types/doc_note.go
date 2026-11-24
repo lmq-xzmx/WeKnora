@@ -84,6 +84,37 @@ type DocNote struct {
 	UserID string `json:"user_id" gorm:"type:varchar(64);not null;default:''"`
 	// Author's display name at write time.
 	UserName string `json:"user_name" gorm:"type:varchar(100);not null;default:''"`
+	// Kind of annotation (see DocNoteKind*). A remark, a correction, a
+	// fact, or a question. The kind decides whether the note may be
+	// promoted into the corpus: only corrections and facts carry an
+	// assertion, so only they can become knowledge.
+	Kind string `json:"kind" gorm:"type:varchar(16);not null;default:'comment';index"`
+	// Lifecycle state (see DocNoteStatus*). Open by default; a note
+	// becomes promoted / resolved / stale as it is dealt with.
+	Status string `json:"status" gorm:"type:varchar(16);not null;default:'open';index"`
+	// AnchorText is a snapshot of the annotated block's plain text at the
+	// moment the note was written.
+	//
+	// The BlockID is a hash and cannot be matched back to text. When the
+	// passage is rewritten the hash changes and the note would silently
+	// lose its subject. Keeping the text lets the system re-attach the
+	// note to the rewritten block by similarity, and lets it tell the
+	// user "the paragraph you commented on was changed" instead of
+	// silently dropping the comment.
+	AnchorText string `json:"anchor_text" gorm:"type:text;not null;default:''"`
+	// PromotedKnowledgeID is the knowledge id of the source document this
+	// note was promoted into. Empty until promoted.
+	PromotedKnowledgeID string `json:"promoted_knowledge_id" gorm:"type:varchar(36);not null;default:'';index"`
+	// PromotedTargetSlug is the wiki page slug the promotion was aimed
+	// at. Empty for notes on plain documents.
+	PromotedTargetSlug string `json:"promoted_target_slug" gorm:"type:varchar(255);not null;default:''"`
+	// ReanchoredFrom records the block id the note used to point at, when
+	// re-anchoring moved it to a different block. Empty when the note has
+	// never moved.
+	ReanchoredFrom string `json:"reanchored_from" gorm:"type:varchar(64);not null;default:''"`
+	// ResolvedBy / ResolvedAt record who closed the note and when.
+	ResolvedBy string `json:"resolved_by" gorm:"type:varchar(64);not null;default:''"`
+	ResolvedAt *time.Time `json:"resolved_at"`
 	// Creation time
 	CreatedAt time.Time `json:"created_at"`
 	// Last update time
@@ -112,4 +143,33 @@ type DocNoteThread struct {
 	DocNote
 	// Replies to this root note, oldest first.
 	Replies []*DocNote `json:"replies"`
+}
+
+// DocNoteInput carries the fields of a newly written annotation.
+//
+// A struct rather than a long parameter list: the set grew when kind and
+// the anchor-text snapshot were added, and a dozen positional strings is
+// the kind of signature that gets its arguments transposed without any
+// compiler help.
+type DocNoteInput struct {
+	// Kind of annotation (see DocNoteKind*). Empty means a plain comment.
+	Kind string `json:"kind"`
+	// TargetType and TargetID identify the annotated content.
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	// BlockID is the content hash of the annotated block.
+	BlockID string `json:"block_id"`
+	// Quote is the excerpt of the selected text.
+	Quote string `json:"quote"`
+	// AnchorText is the plain text of the whole annotated block.
+	//
+	// It is what makes re-anchoring possible: the block id is a hash and
+	// cannot be turned back into text, so without a snapshot a note whose
+	// block was rewritten would silently stop pointing at anything.
+	AnchorText string `json:"anchor_text"`
+	// StartOffset / EndOffset locate the selection inside the block.
+	StartOffset int `json:"start_offset"`
+	EndOffset   int `json:"end_offset"`
+	// Content is the annotation body.
+	Content string `json:"content"`
 }

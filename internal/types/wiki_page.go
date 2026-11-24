@@ -577,6 +577,15 @@ type WikiConfig struct {
 	// ExtractionInstructions tells candidate extraction which domain concepts
 	// to emphasize without replacing the stable JSON/citation protocol.
 	ExtractionInstructions string `yaml:"extraction_instructions,omitempty" json:"extraction_instructions,omitempty"`
+	// DocNoteConfig holds the annotation feature's switches. A nil value
+	// means "not configured", which is normalized to the defaults on read.
+	//
+	// Kept in its own sub-object rather than flattened into WikiConfig:
+	// the annotation feature spans several independent decisions (who may
+	// write, what may be promoted, how a promotion reaches the compiler),
+	// and grouping them keeps the whole set removable in one edit if the
+	// feature is ever withdrawn.
+	DocNoteConfig *DocNoteConfig `yaml:"doc_note_config,omitempty" json:"doc_note_config,omitempty"`
 
 	// Wiki ingest concurrency is two-level:
 	//   1. batch-level: multiple batches per KB run concurrently in the wiki

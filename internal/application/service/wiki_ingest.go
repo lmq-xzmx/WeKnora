@@ -396,6 +396,10 @@ type wikiIngestService struct {
 	// (P1-3). nil disables the backfill — the pipeline then works
 	// exactly as before, just without the extra guidance.
 	lintFindingRepo interfaces.WikiLintFindingRepository
+	// docNoteRepo reads promoted annotations so a human correction can
+	// reach the page it was written on. Optional: a deployment without
+	// annotations simply has no directed updates.
+	docNoteRepo interfaces.DocNoteRepository
 	// reviewService parks generated versions of already-published pages
 	// when the KB's publication gate is on (P1-5). nil disables staging —
 	// the pipeline then overwrites published pages in place, as it always
@@ -442,6 +446,7 @@ func NewWikiIngestService(
 	pendingRepo interfaces.TaskPendingOpsRepository,
 	deadLetterRepo interfaces.TaskDeadLetterRepository,
 	lintFindingRepo interfaces.WikiLintFindingRepository,
+	docNoteRepo interfaces.DocNoteRepository,
 	reviewService *WikiReviewService,
 	redisClient *redis.Client,
 	spanTracker SpanTracker,
@@ -458,6 +463,7 @@ func NewWikiIngestService(
 		pendingRepo:     pendingRepo,
 		deadLetterRepo:  deadLetterRepo,
 		lintFindingRepo: lintFindingRepo,
+		docNoteRepo:     docNoteRepo,
 		reviewService:   reviewService,
 		redisClient:     redisClient,
 		spanTracker:     spanTracker,
@@ -1445,6 +1451,10 @@ type WikiBatchContext struct {
 	// system templates and cannot be replaced by these fields.
 	ContentInstructions    string
 	ExtractionInstructions string
+
+	// DocNoteConfig holds the annotation switches resolved for this batch.
+	// Resolved once so every page in the batch sees the same settings.
+	DocNoteConfig *types.DocNoteConfig
 
 	// PlannedFolderID holds the per-slug wiki_folders.id assigned by the batch
 	// taxonomy planning pass (planBatchTaxonomy + folder resolution), keyed by

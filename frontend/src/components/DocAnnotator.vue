@@ -32,11 +32,17 @@ import { useI18n } from 'vue-i18n'
 import {
   createDocNote,
   deleteDocNote,
+  getDocNoteConfig,
   listDocNotes,
+  promoteDocNote,
   replyDocNote,
+  updateDocNoteStatus,
+  type DocNoteKind,
+  type DocNoteStatus,
   type DocNoteTargetType,
   type DocNoteThread,
 } from '@/api/doc-notes'
+import type { DocNoteConfig } from '@/api/knowledge-base'
 import { useAuthStore } from '@/stores/auth'
 import {
   DOC_NOTE_ANCHOR_ATTR,
@@ -64,6 +70,13 @@ const authStore = useAuthStore()
 interface PendingNote {
   blockId: string
   quote: string
+  /**
+   * 被批注块的完整正文。
+   *
+   * 锚点是内容哈希，正文一改写就再也对不上。有了这份快照，
+   * 系统才能在改写之后按相似度把批注接回去，而不是让它悄悄失去落点。
+   */
+  anchorText: string
   start: number
   end: number
   /** 气泡位置（视口坐标） */
@@ -73,6 +86,13 @@ interface PendingNote {
 
 const threads = ref<DocNoteThread[]>([])
 const loading = ref(false)
+/** 该知识库的批注开关 —— 决定界面上出现哪些操作。 */
+const config = ref<DocNoteConfig | null>(null)
+/** 本次要写的批注种类。 */
+const draftKind = ref<DocNoteKind>('comment')
+/** 正在转正的批注 id，避免重复点击。 */
+const promotingId = ref('')
+const resolvingId = ref('')
 const submitting = ref(false)
 const panelOpen = ref(false)
 const pending = ref<PendingNote | null>(null)
@@ -84,6 +104,87 @@ const replyingTo = ref<string | null>(null)
 
 /** 当前用户 id —— 用来判断哪条批注是自己的（可删）。 */
 const myUserId = computed(() => authStore.user?.id ?? '')
+
+/**
+ * 批注是否可用。
+ *
+ * 配置读回来之前先按「可用」处理：让配置成为开关，但不让配置接口的
+ * 一次延迟把整个批注功能藏起来。等配置到了再纠正。
+ */
+const enabled = computed(() => config.value?.enabled !== false)
+
+/** 当前可选的批注种类 —— 由知识库的开关决定。 */
+const kindOptions = computed(() => {
+  const all: { value: DocNoteKind; label: string }[] = [
+    { value: 'comment', label: t('docAnnotator.kindComment') },
+    { value: 'correction', label: t('docAnnotator.kindCorrection') },
+    { value: 'fact', label: t('docAnnotator.kindFact') },
+    { value: 'question', label: t('docAnnotator.kindQuestion') },
+  ]
+  const allowed = config.value?.allowed_kinds
+  if (!allowed || !allowed.length) return all
+  return all.filter((o) => allowed.includes(o.value))
+})
+
+/** 某条批注能否转正。 */
+function canPromote(thread: DocNoteThread): boolean {
+  if (!config.value?.promote_enabled) return false
+  if (thread.status === 'promoted') return false
+  const allowed = config.value.promote_allowed_kinds
+  if (allowed?.length && !allowed.includes(thread.kind)) return false
+  return true
+}
+
+/** 种类的人话标签。 */
+function kindLabel(kind: DocNoteKind): string {
+  return kindOptions.value.find((o) => o.value === kind)?.label ?? kind
+}
+
+/** 读取知识库的批注开关。 */
+async function loadConfig() {
+  if (!props.kbId) return
+  try {
+    config.value = await getDocNoteConfig(props.kbId)
+  } catch (e) {
+    // 读不到开关不该让批注不能用：按默认（全开）继续。
+    console.error('[doc-annotator] 读取批注配置失败', e)
+    config.value = null
+  }
+}
+
+/**
+ * 转正：把一条批注变成知识库里的源文档。
+ *
+ * 转正之后它进入正常管线 —— 可检索、影响问答、可被编译引用。
+ * 也就是说，这条批注不再只是讨论，它开始影响系统输出。
+ */
+async function promote(threadId: string) {
+  promotingId.value = threadId
+  try {
+    await promoteDocNote(props.kbId, threadId)
+    MessagePlugin.success(t('docAnnotator.promoteDone'))
+    await loadNotes()
+  } catch (e) {
+    console.error('[doc-annotator] 批注转正失败', e)
+    MessagePlugin.error(t('docAnnotator.promoteFailed'))
+  } finally {
+    promotingId.value = ''
+  }
+}
+
+/** 标记已解决 / 重新打开。 */
+async function resolve(threadId: string) {
+  resolvingId.value = threadId
+  try {
+    await updateDocNoteStatus(props.kbId, threadId, 'resolved')
+    await loadNotes()
+  } catch (e) {
+    console.error('[doc-annotator] 更新批注状态失败', e)
+    MessagePlugin.error(t('docAnnotator.resolveFailed'))
+  } finally {
+    resolvingId.value = ''
+  }
+}
 
 /** 每个块上的批注条数 —— 用来画角标。 */
 const badgeCounts = computed(() => {
@@ -222,10 +323,12 @@ async function submitNote() {
   submitting.value = true
   try {
     await createDocNote(props.kbId, {
+      kind: draftKind.value,
       target_type: props.targetType,
       target_id: props.targetId,
       block_id: note.blockId,
       quote: note.quote,
+      anchor_text: note.anchorText,
       start_offset: note.start,
       end_offset: note.end,
       content,
@@ -316,6 +419,7 @@ function onMouseUp(event: MouseEvent) {
   pending.value = {
     blockId: block.getAttribute(DOC_NOTE_ANCHOR_ATTR) ?? '',
     quote: text.slice(0, 300),
+    anchorText: (block.textContent ?? '').trim().slice(0, 2000),
     start: offsetWithinBlock(block, range.startContainer, range.startOffset),
     end: offsetWithinBlock(block, range.endContainer, range.endOffset),
     left: rect.left,
@@ -353,6 +457,7 @@ const popPosition = computed(() => {
 /* ── 生命周期 ───────────────────────────────────────────── */
 
 onMounted(async () => {
+  await loadConfig()
   await loadNotes()
   syncAnchors()
   if (props.anchorRoot) watchContent(props.anchorRoot)
@@ -399,6 +504,7 @@ function formatTime(value: string): string {
   <div class="dna-root">
     <!-- 悬浮按钮 -->
     <button
+      v-if="enabled"
       type="button"
       class="dna-fab"
       :title="t('docAnnotator.openPanel')"
@@ -409,7 +515,7 @@ function formatTime(value: string): string {
     </button>
 
     <!-- 侧栏 -->
-    <aside class="dna-panel" :class="{ 'dna-panel--open': panelOpen }">
+    <aside v-if="enabled" class="dna-panel" :class="{ 'dna-panel--open': panelOpen }">
       <div class="dna-panel__head">
         <h3>{{ t('docAnnotator.title') }}</h3>
         <button type="button" class="dna-panel__close" @click="panelOpen = false">×</button>
@@ -427,6 +533,18 @@ function formatTime(value: string): string {
         >
           <div class="dna-thread__head">
             <b>{{ thread.user_name || t('docAnnotator.anonymous') }}</b>
+            <span v-if="thread.kind && thread.kind !== 'comment'" class="dna-kind-tag">
+              {{ kindLabel(thread.kind) }}
+            </span>
+            <span v-if="thread.status === 'stale'" class="dna-kind-tag dna-kind-tag--warn">
+              {{ t('docAnnotator.stale') }}
+            </span>
+            <span v-else-if="thread.status === 'promoted'" class="dna-kind-tag dna-kind-tag--ok">
+              {{ t('docAnnotator.promoted') }}
+            </span>
+            <span v-else-if="thread.status === 'resolved'" class="dna-kind-tag">
+              {{ t('docAnnotator.resolved') }}
+            </span>
             <time>{{ formatTime(thread.created_at) }}</time>
           </div>
           <p v-if="thread.quote" class="dna-quote" @click="jumpTo(thread.block_id)">
@@ -447,6 +565,24 @@ function formatTime(value: string): string {
           <div class="dna-thread__actions">
             <button type="button" class="dna-link" @click="replyingTo = replyingTo === thread.id ? null : thread.id">
               {{ t('docAnnotator.reply') }}
+            </button>
+            <button
+              v-if="canPromote(thread)"
+              type="button"
+              class="dna-link"
+              :disabled="promotingId === thread.id"
+              @click="promote(thread.id)"
+            >
+              {{ promotingId === thread.id ? t('docAnnotator.promoting') : t('docAnnotator.promote') }}
+            </button>
+            <button
+              v-if="thread.status !== 'resolved'"
+              type="button"
+              class="dna-link"
+              :disabled="resolvingId === thread.id"
+              @click="resolve(thread.id)"
+            >
+              {{ t('docAnnotator.resolve') }}
             </button>
             <button
               v-if="thread.user_id === myUserId"
@@ -484,7 +620,7 @@ function formatTime(value: string): string {
 
     <!-- 选区气泡 -->
     <button
-      v-if="pending && !composerOpen && pending.blockId"
+      v-if="enabled && pending && !composerOpen && pending.blockId"
       type="button"
       class="dna-bubble"
       :style="{ left: `${pending.left}px`, top: `${pending.top + 6}px` }"
@@ -496,11 +632,23 @@ function formatTime(value: string): string {
 
     <!-- 写作框 -->
     <div
-      v-if="pending && composerOpen && pending.blockId"
+      v-if="enabled && pending && composerOpen && pending.blockId"
       class="dna-pop"
       :style="{ left: `${popPosition.left}px`, top: `${popPosition.top}px` }"
     >
       <p v-if="pending.quote" class="dna-pop__quote">{{ pending.quote }}</p>
+      <div v-if="kindOptions.length > 1" class="dna-pop__kinds">
+        <label v-for="opt in kindOptions" :key="opt.value" class="dna-kind">
+          <input
+            type="radio"
+            name="dna-kind"
+            :value="opt.value"
+            :checked="draftKind === opt.value"
+            @change="draftKind = opt.value"
+          />
+          <span>{{ opt.label }}</span>
+        </label>
+      </div>
       <textarea
         v-model="draft"
         rows="4"

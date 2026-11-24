@@ -51,6 +51,56 @@ func (s *docNoteShareService) CheckTenantKBPermission(
 	return "", false, nil
 }
 
+// docNoteKnowledgeService 记录转正时创建的手工文档。
+type docNoteKnowledgeService struct {
+	interfaces.KnowledgeService
+	created []*types.ManualKnowledgePayload
+}
+
+func (s *docNoteKnowledgeService) CreateKnowledgeFromManual(
+	_ context.Context,
+	_ string,
+	payload *types.ManualKnowledgePayload,
+	_ string,
+) (*types.Knowledge, error) {
+	s.created = append(s.created, payload)
+	return &types.Knowledge{ID: "knowledge-1", Title: payload.Title}, nil
+}
+
+// docNoteWikiPageService 记录转正时对页面的改动。
+type docNoteWikiPageService struct {
+	interfaces.WikiPageService
+	pages      map[string]*types.WikiPage
+	sourceRefs []types.StringArray
+	staleCalls []string
+}
+
+func (s *docNoteWikiPageService) GetPageByID(_ context.Context, id string) (*types.WikiPage, error) {
+	if p := s.pages[id]; p != nil {
+		return p, nil
+	}
+	return nil, apperrors.NewNotFoundError("页面不存在")
+}
+
+func (s *docNoteWikiPageService) GetPageBySlug(_ context.Context, _ string, slug string) (*types.WikiPage, error) {
+	for _, p := range s.pages {
+		if p.Slug == slug {
+			return p, nil
+		}
+	}
+	return nil, apperrors.NewNotFoundError("页面不存在")
+}
+
+func (s *docNoteWikiPageService) UpdatePageMeta(_ context.Context, page *types.WikiPage) error {
+	s.sourceRefs = append(s.sourceRefs, page.SourceRefs)
+	return nil
+}
+
+func (s *docNoteWikiPageService) MarkPageStale(_ context.Context, _ string, slug string, _ bool) (int64, error) {
+	s.staleCalls = append(s.staleCalls, slug)
+	return 1, nil
+}
+
 type docNoteRepo struct {
 	interfaces.DocNoteRepository
 	notes     []*types.DocNote
@@ -111,7 +161,14 @@ func newDocNoteService(t *testing.T, repo *docNoteRepo) (interfaces.DocNoteServi
 	userService := &docNoteUserService{users: map[string]*types.User{
 		"user-1": {ID: "user-1", Username: "alice"},
 	}}
-	svc, err := NewDocNoteService(kbService, repo, userService, &docNoteShareService{})
+	svc, err := NewDocNoteService(
+		kbService,
+		repo,
+		userService,
+		&docNoteShareService{},
+		&docNoteKnowledgeService{},
+		&docNoteWikiPageService{pages: map[string]*types.WikiPage{}},
+	)
 	require.NoError(t, err)
 	return svc, kbID
 }
@@ -138,7 +195,10 @@ func TestCreateNoteTakesAuthorNameFromAccount(t *testing.T) {
 	repo := &docNoteRepo{}
 	svc, kbID := newDocNoteService(t, repo)
 
-	note, err := svc.CreateNote(docNoteCtx(), kbID, types.DocNoteTargetKnowledge, "doc-1", "h:abc", "quote", 0, 5, "hello")
+	note, err := svc.CreateNote(docNoteCtx(), kbID, &types.DocNoteInput{
+		TargetType: types.DocNoteTargetKnowledge, TargetID: "doc-1", BlockID: "h:abc",
+		Quote: "quote", StartOffset: 0, EndOffset: 5, Content: "hello",
+	})
 	require.NoError(t, err)
 	require.Equal(t, "alice", note.UserName)
 	require.Equal(t, "user-1", note.UserID)
@@ -155,7 +215,9 @@ func TestCreateNoteRejectsAnonymousCaller(t *testing.T) {
 	ctx := context.Background()
 	ctx = types.WithCaller(ctx, types.Caller{TenantID: 7, Role: types.TenantRoleOwner})
 
-	_, err := svc.CreateNote(ctx, kbID, types.DocNoteTargetKnowledge, "doc-1", "h:abc", "", 0, 0, "hello")
+	_, err := svc.CreateNote(ctx, kbID, &types.DocNoteInput{
+		TargetType: types.DocNoteTargetKnowledge, TargetID: "doc-1", BlockID: "h:abc", Content: "hello",
+	})
 	require.Error(t, err)
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
@@ -167,7 +229,9 @@ func TestCreateNoteRejectsEmptyContent(t *testing.T) {
 	repo := &docNoteRepo{}
 	svc, kbID := newDocNoteService(t, repo)
 
-	_, err := svc.CreateNote(docNoteCtx(), kbID, types.DocNoteTargetKnowledge, "doc-1", "h:abc", "", 0, 0, "   ")
+	_, err := svc.CreateNote(docNoteCtx(), kbID, &types.DocNoteInput{
+		TargetType: types.DocNoteTargetKnowledge, TargetID: "doc-1", BlockID: "h:abc", Content: "   ",
+	})
 	require.Error(t, err)
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
@@ -179,7 +243,9 @@ func TestCreateNoteRejectsUnknownTargetType(t *testing.T) {
 	repo := &docNoteRepo{}
 	svc, kbID := newDocNoteService(t, repo)
 
-	_, err := svc.CreateNote(docNoteCtx(), kbID, "chat_message", "msg-1", "h:abc", "", 0, 0, "hello")
+	_, err := svc.CreateNote(docNoteCtx(), kbID, &types.DocNoteInput{
+		TargetType: "chat_message", TargetID: "msg-1", BlockID: "h:abc", Content: "hello",
+	})
 	require.Error(t, err)
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
@@ -260,7 +326,9 @@ func TestCreateNoteEnforcesRateLimit(t *testing.T) {
 	repo := &docNoteRepo{recentCnt: docNoteRateLimit}
 	svc, kbID := newDocNoteService(t, repo)
 
-	_, err := svc.CreateNote(docNoteCtx(), kbID, types.DocNoteTargetKnowledge, "doc-1", "h:abc", "", 0, 0, "hello")
+	_, err := svc.CreateNote(docNoteCtx(), kbID, &types.DocNoteInput{
+		TargetType: types.DocNoteTargetKnowledge, TargetID: "doc-1", BlockID: "h:abc", Content: "hello",
+	})
 	require.Error(t, err)
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
@@ -278,7 +346,9 @@ func TestCreateNoteRejectsOverlongContent(t *testing.T) {
 		long[i] = 'a'
 	}
 
-	_, err := svc.CreateNote(docNoteCtx(), kbID, types.DocNoteTargetKnowledge, "doc-1", "h:abc", "", 0, 0, string(long))
+	_, err := svc.CreateNote(docNoteCtx(), kbID, &types.DocNoteInput{
+		TargetType: types.DocNoteTargetKnowledge, TargetID: "doc-1", BlockID: "h:abc", Content: string(long),
+	})
 	require.Error(t, err)
 	var appErr *apperrors.AppError
 	require.ErrorAs(t, err, &appErr)
@@ -294,7 +364,10 @@ func TestListThreadsRejectsUnreachableKnowledgeBase(t *testing.T) {
 	foreign := &docNoteKBService{kbs: map[string]*types.KnowledgeBase{
 		kbID: {ID: kbID, TenantID: 99},
 	}}
-	svc2, err := NewDocNoteService(foreign, repo, &docNoteUserService{}, &docNoteShareService{})
+	svc2, err := NewDocNoteService(
+		foreign, repo, &docNoteUserService{}, &docNoteShareService{},
+		&docNoteKnowledgeService{}, &docNoteWikiPageService{pages: map[string]*types.WikiPage{}},
+	)
 	require.NoError(t, err)
 
 	_, err = svc2.ListThreads(docNoteCtx(), kbID, types.DocNoteTargetKnowledge, "doc-1")

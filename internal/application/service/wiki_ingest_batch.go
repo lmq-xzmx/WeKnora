@@ -203,7 +203,31 @@ func (s *wikiIngestService) newWikiBatchContext(
 		MaxPagesPerIngest:      maxPagesPerIngest,
 		ContentInstructions:    contentInstructions,
 		ExtractionInstructions: extractionInstructions,
+		// 批注开关在一批里只解析一次：这一批编译的所有页面看到
+		// 同一份开关，避免同一批里前后不一致。
+		DocNoteConfig: docNoteConfigForBatch(wikiConfig),
 	}
+}
+
+// collectUpdateChunkIDs gathers the chunk ids a document's updates cited.
+//
+// A promoted annotation needs the document's chunks so the compiler sees
+// the human's correction as source material rather than as a claim. The
+// map phase already resolved those chunks for the citation pass, so
+// reusing them costs nothing.
+func collectUpdateChunkIDs(updates []SlugUpdate) []string {
+	seen := make(map[string]bool)
+	out := make([]string, 0, 8)
+	for _, u := range updates {
+		for _, id := range u.SourceChunks {
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 func (s *wikiIngestService) ProcessWikiIngest(ctx context.Context, t *asynq.Task) error {
@@ -563,6 +587,23 @@ func (s *wikiIngestService) ProcessWikiIngest(ctx context.Context, t *asynq.Task
 				ingestSucceeded++
 				docResults = append(docResults, result)
 				docPreview = append(docPreview, fmt.Sprintf("ingest[%s]: title=%s summary=%s", previewText(result.KnowledgeID, 24), previewText(result.DocTitle, 40), previewText(result.Summary, 64)))
+				// 被人工批注定向到的页面：把这条文档作为「新增源材料」
+				// 挂到那些页面上。引用归属是模型判定的，而人的纠正是
+				// 「关于某一页」而不是「关于某个主题」，所以这里用批注
+				// 自带的目标来定向。
+				if batchCtx.DocNoteConfig != nil && batchCtx.DocNoteConfig.InjectionEnabled {
+					updates = append(updates, s.directedNoteUpdates(
+						mapCtx,
+						payload.KnowledgeBaseID,
+						payload.TenantID,
+						result.KnowledgeID,
+						result.DocTitle,
+						result.Summary,
+						types.ResolveLanguageName(mapCtx, op.Language),
+						collectUpdateChunkIDs(updates),
+						batchCtx.DocNoteConfig,
+					)...)
+				}
 				for _, u := range updates {
 					slugUpdates[u.Slug] = append(slugUpdates[u.Slug], u)
 				}
@@ -2121,6 +2162,20 @@ func (s *wikiIngestService) reduceSlugUpdates(
 		}
 		pageAliases := strings.Join(page.Aliases, ", ")
 
+		// 这一页专属的人工修订意见。
+		//
+		// 与知识库级的业务指令分开：批注是「针对这一页的这一段」的，
+		// 放进知识库级指令会让每个正在编译的页面都收到全库的批注。
+		pageInstructions := batchCtx.ContentInstructions
+		if noteInstructions := s.pageNoteInstructions(
+			ctx, kbID, slug, tenantID, batchCtx.DocNoteConfig,
+		); noteInstructions != "" {
+			if pageInstructions != "" {
+				pageInstructions += "\n\n"
+			}
+			pageInstructions += noteInstructions
+		}
+
 		var updatedContent string
 		updatedContent, err = s.generateWithTemplate(ctx, chatModel, agent.WikiPageModifyUserPrompt, map[string]string{
 			"HasAdditions":            hasAdditionsStr,
@@ -2136,7 +2191,7 @@ func (s *wikiIngestService) reduceSlugUpdates(
 			"RemainingSourcesContent": remainingSourcesContent.String(),
 			"AvailableSlugs":          relatedSlugs.String(),
 			"Language":                language,
-			"CustomInstructions":      batchCtx.ContentInstructions,
+			"CustomInstructions":      pageInstructions,
 			"InstructionScope":        "wiki_content",
 		})
 
