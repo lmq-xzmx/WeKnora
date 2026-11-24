@@ -31,6 +31,7 @@ export default {
     kindCorrection: '纠错',
     kindFact: '补充事实',
     kindQuestion: '提问',
+    needsReview: '待复核（段落已改写，批注失去落点）',
   },
   modelCatalog: {
     "title": "模型目录",

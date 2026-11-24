@@ -16,6 +16,9 @@ import (
 // A knowledge base that predates the feature has no stored configuration;
 // it gets the defaults, which keep every existing behaviour intact.
 func (s *docNoteService) Config(ctx context.Context, kbID string) (*types.DocNoteConfig, error) {
+	if s.kbService == nil {
+		return types.DefaultDocNoteConfig(), nil
+	}
 	kb, err := s.kbService.GetKnowledgeBaseByID(ctx, kbID)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"kb_id": kbID})
@@ -190,19 +193,51 @@ func (s *docNoteService) PromoteNote(
 		sourceTitle = page.Title
 	}
 
-	title, content := buildPromotedDocument(note, sourceTitle)
-	if sourceTitle == "" {
-		sourceTitle = title
+	// 两种转正方式，走哪一条由知识库的开关决定。
+	//
+	// 原地修订（路 A）是正确形态：把修订写回被批注的那篇文档，原文保留、
+	// 下面挂一条带日期和署名的修订行。语料里从此只有一个版本的事实。
+	//
+	// 新增独立文档（路 B）是退路：修订会与原文并存，两份都能被检索到，
+	// 矛盾时答案会自相矛盾。所以它排在后面。
+	reviseInPlace := cfg.PromoteReviseSource &&
+		note.TargetType == types.DocNoteTargetKnowledge
+	addAsDocument := cfg.PromoteAsFirstClassSource && !reviseInPlace
+
+	if note.TargetType == types.DocNoteTargetKnowledge && !reviseInPlace && !addAsDocument {
+		return nil, apperrors.NewBadRequestError(
+			"该知识库未开启批注转正到文档：要么开启「原地修订原文」，要么开启「转正为独立文档」")
 	}
 
 	knowledgeID := ""
-	if cfg.PromoteAsFirstClassSource {
+	// promotedTitle 是转正产物的标题：新增文档时是文档标题，原地修订时
+	// 是被修订的那篇文档的标题。
+	promotedTitle := ""
+	if reviseInPlace {
+		if err := s.applyRevisionToSource(writeCtx, kbID, note, note.UserName); err != nil {
+			return nil, err
+		}
+		// 记的是被修订的那篇文档，而不是一篇新文档——「这条批注变成了
+		// 什么」的答案是「原文本身被改了」。
+		source, srcErr := s.knowledgeService.GetKnowledgeByID(writeCtx, note.TargetID)
+		if srcErr == nil && source != nil {
+			knowledgeID = source.ID
+			promotedTitle = source.Title
+		}
+	}
+
+	if addAsDocument {
+		title, content := buildPromotedDocument(note, sourceTitle)
+		if sourceTitle == "" {
+			sourceTitle = title
+		}
 		payload := &types.ManualKnowledgePayload{
 			Title:   title,
 			Content: content,
 			Status:  types.ManualKnowledgeStatusPublish,
 			Channel: "annotation",
 		}
+		promotedTitle = title
 		created, createErr := s.knowledgeService.CreateKnowledgeFromManual(writeCtx, kbID, payload, "annotation")
 		if createErr != nil {
 			logger.ErrorWithFields(ctx, createErr, map[string]interface{}{"kb_id": kbID, "note_id": id})
@@ -218,8 +253,12 @@ func (s *docNoteService) PromoteNote(
 
 	// Attach the promoted document to the page it corrects, so the next
 	// compilation of that page sees it as source material aimed at it.
-	if cfg.PromoteDirectToPage && targetSlug != "" && knowledgeID != "" {
-		if err := s.attachPromotedSourceToPage(writeCtx, kbID, targetSlug, knowledgeID, title); err != nil {
+	//
+	// A revision written into the source document does not need this: the
+	// document itself changed, so the pages that cite it are marked stale
+	// and recompiled by the existing closed loop.
+	if cfg.PromoteDirectToPage && targetSlug != "" && knowledgeID != "" && addAsDocument {
+		if err := s.attachPromotedSourceToPage(writeCtx, kbID, targetSlug, knowledgeID, promotedTitle); err != nil {
 			// The document exists and the promotion is recorded. Failing to
 			// attach it to the page is not worth failing the whole request
 			// over: the correction is already in the corpus, and the
@@ -371,6 +410,22 @@ func (s *docNoteService) checkPromoteRateLimit(
 		return apperrors.NewTooManyRequestsError("转正太频繁了，歇一下再试")
 	}
 	return nil
+}
+
+// reanchorThreshold reads the similarity threshold used when looking for
+// a note's block in rewritten text.
+func (s *docNoteService) reanchorThreshold(ctx context.Context, kbID string) float64 {
+	if s.kbService == nil {
+		return types.DocNoteMatchThreshold
+	}
+	cfg, err := s.Config(ctx, kbID)
+	if err != nil || cfg == nil {
+		return types.DocNoteMatchThreshold
+	}
+	if cfg.ReanchorSimilarity > 0 {
+		return cfg.ReanchorSimilarity
+	}
+	return types.DocNoteMatchThreshold
 }
 
 // canWriteKB reports whether the caller may modify the knowledge base.

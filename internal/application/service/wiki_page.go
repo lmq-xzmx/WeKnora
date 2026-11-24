@@ -47,6 +47,10 @@ type wikiPageService struct {
 	kbService       interfaces.KnowledgeBaseService
 	taskPendingRepo interfaces.TaskPendingOpsRepository
 	redisClient     *redis.Client
+	// docNoteRepo re-anchors annotations after a page body is rewritten.
+	// Optional: without it, annotations still work, they just stop
+	// following their subject across rewrites.
+	docNoteRepo interfaces.DocNoteRepository
 }
 
 // NewWikiPageService creates a new wiki page service
@@ -56,14 +60,25 @@ func NewWikiPageService(
 	kbService interfaces.KnowledgeBaseService,
 	taskPendingRepo interfaces.TaskPendingOpsRepository,
 	redisClient *redis.Client,
+	// docNoteRepo re-anchors annotations after a page body is rewritten.
+	//
+	// Variadic on purpose: it is an optional dependency, and making it a
+	// required positional argument would force every caller — including
+	// the wiki self-governance test fixtures that have no interest in
+	// annotations — to grow an argument they do not use.
+	docNoteRepo ...interfaces.DocNoteRepository,
 ) interfaces.WikiPageService {
-	return &wikiPageService{
+	svc := &wikiPageService{
 		repo:            repo,
 		chunkRepo:       chunkRepo,
 		kbService:       kbService,
 		taskPendingRepo: taskPendingRepo,
 		redisClient:     redisClient,
 	}
+	if len(docNoteRepo) > 0 {
+		svc.docNoteRepo = docNoteRepo[0]
+	}
+	return svc
 }
 
 // CreatePage creates a new wiki page
@@ -209,6 +224,15 @@ func (s *wikiPageService) UpdatePage(ctx context.Context, page *types.WikiPage) 
 	// oldOutLinks == existing.OutLinks and these calls are effectively no-ops.
 	s.removeInLinks(ctx, existing.KnowledgeBaseID, existing.Slug, oldOutLinks)
 	s.updateInLinks(ctx, existing.KnowledgeBaseID, existing.Slug, existing.OutLinks)
+
+	// A rewritten body invalidates the content-hash anchors of any
+	// annotation written on this page. Re-anchor them here, at the single
+	// choke point every page write goes through — recompilation, manual
+	// edits and agent tool writes alike. Without this, annotations lose
+	// their subject silently every time the page is regenerated.
+	if contentChanged {
+		s.reanchorNotesForPage(ctx, existing, existing.Content)
+	}
 
 	return existing, nil
 }

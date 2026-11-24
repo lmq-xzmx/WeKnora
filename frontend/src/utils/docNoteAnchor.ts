@@ -167,3 +167,95 @@ export function offsetWithinBlock(blockEl: HTMLElement, container: Node, offset:
   }
   return total
 }
+
+/**
+ * 归一化一段文字，供相似度比较。
+ *
+ * 与后端 `types.DocNoteNormalizeForMatch` 必须一致：去掉 markdown 装饰符、
+ * **去掉全部空白**。空白的有无在这件事上不携带信息——「费用约 4000 元」
+ * 和「费用约4000元」是同一句话。
+ */
+export function normalizeForMatch(text: string): string {
+  return (text ?? '')
+    .replace(/[*_`#>\~]/g, '')
+    .replace(/\s+/g, '')
+}
+
+/**
+ * 字符二元组集合。
+ *
+ * 用二元组而不是词：中文没有空格分词，二元组对中英文都能给出稳定的相关度，
+ * 不需要引入分词依赖。
+ */
+export function bigrams(text: string): Set<string> {
+  const out = new Set<string>()
+  const runes = Array.from(text ?? '')
+  if (runes.length === 0) return out
+  if (runes.length === 1) {
+    out.add(runes[0])
+    return out
+  }
+  for (let i = 0; i + 1 < runes.length; i++) {
+    out.add(runes[i] + runes[i + 1])
+  }
+  return out
+}
+
+/**
+ * 两段文字的相似度（0 到 1）。
+ *
+ * Dice 系数：2|A∩B| / (|A|+|B|)。对长度差异不像 Jaccard 那么敏感，
+ * 所以原文被扩写了一句之后相似度不会骤降。
+ *
+ * 与后端 `types.DocNoteSimilarity` 必须一致。
+ */
+export function similarity(a: string, b: string): number {
+  const na = normalizeForMatch(a)
+  const nb = normalizeForMatch(b)
+  if (!na || !nb) return 0
+  if (na === nb) return 1
+  const ga = bigrams(na)
+  const gb = bigrams(nb)
+  if (ga.size === 0 || gb.size === 0) return 0
+  let inter = 0
+  ga.forEach((g) => {
+    if (gb.has(g)) inter++
+  })
+  return (2 * inter) / (ga.size + gb.size)
+}
+
+/** 相似度阈值：与后端 `types.DocNoteMatchThreshold` 一致。 */
+export const DOC_NOTE_MATCH_THRESHOLD = 0.8
+
+/**
+ * 在正文里按内容快照找回被批注的那一块。
+ *
+ * 锚点是内容哈希，正文一改写哈希就变了，批注会失去落点。后端在正文
+ * 改写后会重新判断一次，但最终贴位由前端做——因为前端的「块」是 DOM
+ * 节点，后端的「块」是 Markdown 段落，两边的切分标准根本不同。
+ *
+ * 贴位顺序：先按块 id 精确匹配，失败再按快照做文本相似匹配。两个都失败
+ * 就把这条批注列进「待复核」——**它永远不会悄悄消失**。
+ */
+export function findBlockByText(
+  root: HTMLElement | null | undefined,
+  snapshot: string,
+  threshold: number = DOC_NOTE_MATCH_THRESHOLD,
+): string | null {
+  if (!root) return null
+  const snap = (snapshot ?? '').trim()
+  if (!snap) return null
+  let bestId: string | null = null
+  let bestScore = 0
+  root.querySelectorAll<HTMLElement>(DOC_NOTE_BLOCK_SELECTOR).forEach((el) => {
+    const text = (el.textContent ?? '').trim()
+    if (!text) return
+    const s = similarity(snap, text)
+    if (s > bestScore) {
+      bestScore = s
+      bestId = el.getAttribute(DOC_NOTE_ANCHOR_ATTR)
+    }
+  })
+  if (!bestId || bestScore < threshold) return null
+  return bestId
+}

@@ -31,6 +31,7 @@ export default {
     kindCorrection: '修正',
     kindFact: '事実',
     kindQuestion: '質問',
+    needsReview: '要確認（段落が書き換わり、メモの錨が外れました）',
   },
   modelCatalog: {
     "title": "モデルカタログ",

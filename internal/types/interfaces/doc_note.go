@@ -2,6 +2,7 @@ package interfaces
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -64,6 +65,26 @@ type DocNoteRepository interface {
 		tenantID uint64,
 		kbID string,
 		slug string,
+		limit int,
+	) ([]*types.DocNote, error)
+	// SetAnchorText refreshes the snapshot of the block a note points at.
+	SetAnchorText(ctx context.Context, tenantID uint64, id string, anchorText string) error
+	// SetApplied records that a note was applied to its source document.
+	SetApplied(
+		ctx context.Context,
+		tenantID uint64,
+		id string,
+		appliedAt time.Time,
+		appliedBlockID string,
+	) error
+	// ListOpenByTargetForReanchor returns the notes of one target that
+	// still need a position.
+	ListOpenByTargetForReanchor(
+		ctx context.Context,
+		tenantID uint64,
+		kbID string,
+		targetType string,
+		targetID string,
 		limit int,
 	) ([]*types.DocNote, error)
 	// CountPromotedSince counts the annotations a user promoted since a

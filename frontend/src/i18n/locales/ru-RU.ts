@@ -31,6 +31,7 @@ export default {
     kindCorrection: 'Исправление',
     kindFact: 'Факт',
     kindQuestion: 'Вопрос',
+    needsReview: 'Требует проверки (абзац изменён, заметка потеряла привязку)',
   },
   modelCatalog: {
     "title": "Каталог моделей",

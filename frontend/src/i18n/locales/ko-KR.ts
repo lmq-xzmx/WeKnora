@@ -31,6 +31,7 @@ export default {
     kindCorrection: '정정',
     kindFact: '사실',
     kindQuestion: '질문',
+    needsReview: '확인 필요 (문단이 바뀌어 메모의 위치가 사라졌습니다)',
   },
   modelCatalog: {
     "title": "모델 카탈로그",

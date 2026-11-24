@@ -31,6 +31,7 @@ export default {
     kindCorrection: 'Correction',
     kindFact: 'Fact',
     kindQuestion: 'Question',
+    needsReview: 'Needs review (the paragraph changed; the note lost its anchor)',
   },
   modelCatalog: {
     "title": "Model catalog",

@@ -165,6 +165,11 @@ export interface DocNoteConfig {
   promote_allowed_kinds?: DocNoteKind[];
   /** 转正的落点：knowledge（进知识库本体）/ wiki_page（定向挂到那一页）。 */
   promote_targets?: ('knowledge' | 'wiki_page')[];
+  /**
+   * 转正时把修订写回原文（被批注的那篇文档），
+   * 原文保留，下面挂一条带日期和署名的修订行。
+   */
+  promote_revise_source?: boolean;
   /** 转正后是否成为一等源文档（可检索、影响问答）。 */
   promote_as_first_class_source?: boolean;
   /** 转正后是否定向挂到被批注的那一页。 */
@@ -223,6 +228,7 @@ export const DEFAULT_DOC_NOTE_CONFIG: Required<DocNoteConfig> = {
   promote_require_write: true,
   promote_allowed_kinds: ['correction', 'fact'],
   promote_targets: ['wiki_page'],
+  promote_revise_source: false,
   promote_as_first_class_source: false,
   promote_direct_to_page: true,
   auto_recompile: false,

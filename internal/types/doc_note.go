@@ -115,6 +115,12 @@ type DocNote struct {
 	// ResolvedBy / ResolvedAt record who closed the note and when.
 	ResolvedBy string `json:"resolved_by" gorm:"type:varchar(64);not null;default:''"`
 	ResolvedAt *time.Time `json:"resolved_at"`
+	// AppliedAt records when this note was written into the source
+	// document as a revision. Empty for notes that were never applied.
+	AppliedAt *time.Time `json:"applied_at"`
+	// AppliedBlockID is the block the revision landed on, so the note can
+	// be found again after the source has been rewritten.
+	AppliedBlockID string `json:"applied_block_id" gorm:"type:varchar(64);not null;default:''"`
 	// Creation time
 	CreatedAt time.Time `json:"created_at"`
 	// Last update time

@@ -49,6 +49,7 @@ import {
   DOC_NOTE_BLOCK_SELECTOR,
   assignBlockAnchors,
   findAnchorBlock,
+  findBlockByText,
   offsetWithinBlock,
 } from '@/utils/docNoteAnchor'
 
@@ -186,11 +187,50 @@ async function resolve(threadId: string) {
   }
 }
 
+/**
+ * 这条批注最终贴在正文里的哪一块。
+ *
+ * 贴位顺序：先按块 id 精确匹配，失败再按内容快照做相似匹配。
+ *
+ * 为什么要第二步：锚点是内容哈希，正文一被改写哈希就变了，批注会失去
+ * 落点。后端在改写后会重新判断一次并更新快照，但最终贴位必须由前端
+ * 做——前端的「块」是 DOM 节点，后端的「块」是 Markdown 段落，两边的
+ * 切分标准根本不同，后端算出来的位置前端认不出来。
+ *
+ * 两个都匹配不上就返回 null：这条批注会进「待复核」分组，而不是
+ * **悄悄消失**。
+ */
+function resolveBlockId(thread: DocNoteThread): string | null {
+  const root = props.anchorRoot
+  if (!root) return thread.block_id || null
+  if (thread.block_id) {
+    const exact = root.querySelector(
+      `[${DOC_NOTE_ANCHOR_ATTR}="${CSS.escape(thread.block_id)}"]`,
+    )
+    if (exact) return thread.block_id
+  }
+  if (thread.anchor_text) {
+    const hit = findBlockByText(root, thread.anchor_text)
+    if (hit) return hit
+  }
+  return null
+}
+
+/** 找不到落点的批注 —— 它们的段落可能已被改写或删除。 */
+const orphanedThreads = computed(() =>
+  threads.value.filter((thread) => {
+    if (thread.status === 'resolved') return false
+    return resolveBlockId(thread) === null
+  }),
+)
+
 /** 每个块上的批注条数 —— 用来画角标。 */
 const badgeCounts = computed(() => {
   const counts: Record<string, number> = {}
   for (const thread of threads.value) {
-    const key = thread.block_id
+    // 已解决的批注不再占角标：它已经处理完了，继续占着只是噪声。
+    if (thread.status === 'resolved') continue
+    const key = resolveBlockId(thread)
     if (!key) continue
     counts[key] = (counts[key] ?? 0) + 1
   }
@@ -521,6 +561,21 @@ function formatTime(value: string): string {
         <button type="button" class="dna-panel__close" @click="panelOpen = false">×</button>
       </div>
       <div class="dna-panel__list">
+        <!-- 待复核：段落被改写或删除，批注失去了落点。
+             它们不会被丢掉，只是从正文里挪到这里等人看一眼。 -->
+        <div v-if="orphanedThreads.length" class="dna-orphans">
+          <p class="dna-orphans__title">
+            {{ t('docAnnotator.needsReview') }} ({{ orphanedThreads.length }})
+          </p>
+          <div v-for="thread in orphanedThreads" :key="thread.id" class="dna-orphan">
+            <p class="dna-orphan__who">
+              {{ thread.user_name || t('docAnnotator.anonymous') }}
+              <time>{{ formatTime(thread.created_at) }}</time>
+            </p>
+            <p v-if="thread.quote" class="dna-quote">{{ thread.quote }}</p>
+            <p class="dna-content">{{ thread.content }}</p>
+          </div>
+        </div>
         <p v-if="loading" class="dna-empty">{{ t('docAnnotator.loading') }}</p>
         <p v-else-if="!threads.length" class="dna-empty">
           {{ t('docAnnotator.empty') }}
@@ -822,6 +877,32 @@ function formatTime(value: string): string {
 
 .dna-reply {
   margin-bottom: 6px;
+}
+
+.dna-orphans {
+  border-left: 3px solid var(--td-warning-color);
+  padding: 6px 10px;
+  margin-bottom: 12px;
+  background: var(--td-bg-color-secondary);
+  border-radius: var(--td-radius-small);
+}
+
+.dna-orphans__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--td-text-color-secondary);
+  margin-bottom: 6px;
+}
+
+.dna-orphan {
+  padding: 4px 0;
+}
+
+.dna-orphan__who {
+  font-size: 12px;
+  color: var(--td-text-color-secondary);
+  display: flex;
+  gap: 8px;
 }
 
 .dna-thread__actions {

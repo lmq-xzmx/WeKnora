@@ -360,3 +360,77 @@ func (r *docNoteRepository) CountPromotedSince(
 	}
 	return count, nil
 }
+
+// SetAnchorText refreshes the snapshot of the block a note points at.
+//
+// The block id is deliberately left alone: it is a hash of the block's
+// text, and the backend's notion of a "block" (a Markdown paragraph) is
+// not the frontend's notion of a block (a DOM node). Recomputing the id
+// here would produce an id the frontend can never match. The frontend
+// resolves the final position by falling back to this snapshot.
+//
+// A note whose snapshot changed has effectively moved: it now describes
+// the rewritten paragraph rather than the one that used to be there.
+func (r *docNoteRepository) SetAnchorText(
+	ctx context.Context,
+	tenantID uint64,
+	id string,
+	anchorText string,
+) error {
+	return r.db.WithContext(ctx).
+		Model(&types.DocNote{}).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
+		Update("anchor_text", anchorText).Error
+}
+
+// SetApplied records that a note was applied to its source document.
+//
+// AppliedAt is when the revision was written into the source text;
+// AppliedBlockID is the block it landed on, so the note can later be
+// found again even after the source has been rewritten.
+func (r *docNoteRepository) SetApplied(
+	ctx context.Context,
+	tenantID uint64,
+	id string,
+	appliedAt time.Time,
+	appliedBlockID string,
+) error {
+	return r.db.WithContext(ctx).
+		Model(&types.DocNote{}).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
+		Updates(map[string]any{
+			"applied_at":       appliedAt,
+			"applied_block_id": appliedBlockID,
+		}).Error
+}
+
+// ListOpenByTargetForReanchor returns the notes of one target that still
+// need a position.
+//
+// Only open and stale notes are returned: a resolved note is finished
+// business, and re-anchoring it would resurrect a discussion that
+// somebody deliberately closed.
+func (r *docNoteRepository) ListOpenByTargetForReanchor(
+	ctx context.Context,
+	tenantID uint64,
+	kbID string,
+	targetType string,
+	targetID string,
+	limit int,
+) ([]*types.DocNote, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	var notes []*types.DocNote
+	if err := r.db.WithContext(ctx).
+		Where("tenant_id = ? AND knowledge_base_id = ? AND target_type = ? AND target_id = ?"+
+			" AND parent_id = '' AND status IN ?",
+			tenantID, kbID, targetType, targetID,
+			[]string{types.DocNoteStatusOpen, types.DocNoteStatusStale}).
+		Order("created_at ASC, id ASC").
+		Limit(limit).
+		Find(&notes).Error; err != nil {
+		return nil, err
+	}
+	return notes, nil
+}

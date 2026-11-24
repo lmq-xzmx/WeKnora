@@ -82,3 +82,34 @@ function occurrenceOf(list: string[], text: string, index: number): number {
   }
   return count - 1
 }
+
+// 相似度必须和后端一致：后端用它判断「段落还在不在」，前端用它决定
+// 贴到哪里。两边算出不同的结果，后端说 stale、前端却找得到，就会出现
+// 「明明有落点却待复核」的矛盾状态。
+//
+// DOM 相关的部分（findBlockByText）不在这里测 —— 本仓库的前端测试跑在
+// node:test 上，没有 DOM 环境。贴位行为靠浏览器端到端验证。
+import { normalizeForMatch, similarity } from './docNoteAnchor.ts'
+
+test('normalizeForMatch drops decoration and all whitespace', () => {
+  assert.equal(normalizeForMatch('**费用**约 4000 元'), '费用约4000元')
+  assert.equal(normalizeForMatch('  费用约4000元  '), '费用约4000元')
+})
+
+test('similarity of identical text is 1', () => {
+  assert.equal(similarity('费用约 4000 元。', '费用约 4000 元。'), 1)
+})
+
+test('similarity ignores decoration differences', () => {
+  assert.equal(similarity('**费用**约 4000 元', '费用约4000元'), 1)
+})
+
+test('similarity of unrelated text is low', () => {
+  const s = similarity('费用约 4000 元。', '本发明涉及一种碳纤维增强复合材料及其制备方法。')
+  assert.ok(s < 0.2, `expected < 0.2, got ${s}`)
+})
+
+test('similarity survives a rewording', () => {
+  const s = similarity('费用约 4000 元，具体视工作量而定。', '费用大约 4000 元，具体视工作量而定。')
+  assert.ok(s > 0.8, `expected > 0.8, got ${s}`)
+})

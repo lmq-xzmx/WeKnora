@@ -91,6 +91,21 @@ type DocNoteConfig struct {
 	// Empty means both.
 	PromoteTargets []string `yaml:"promote_targets,omitempty" json:"promote_targets,omitempty"`
 
+	// PromoteReviseSource writes a promoted annotation into the source
+	// document it was written on, as a signed and dated revision line
+	// below the original passage.
+	//
+	// This is the correct shape. Adding a separate document instead
+	// leaves two versions of the same fact in the corpus — both
+	// retrievable, both citable — and when they disagree the answer
+	// disagrees with itself. Revising in place leaves exactly one
+	// version, with the change and its author visible right below it.
+	//
+	// Only applies to manual documents: an uploaded file's body lives in
+	// object storage, and rewriting it means regenerating, re-parsing and
+	// re-embedding the file.
+	PromoteReviseSource bool `yaml:"promote_revise_source" json:"promote_revise_source"`
+
 	// PromoteAsFirstClassSource makes a promoted annotation a real source
 	// document (it is parsed, chunked, embedded and cited) rather than a
 	// special side-channel payload.
@@ -309,6 +324,7 @@ func DefaultDocNoteConfig() *DocNoteConfig {
 		// revising it in place — never by adding a second, contradicting
 		// document to the corpus.
 		PromoteTargets:             []string{DocNoteTargetWikiPage},
+		PromoteReviseSource:        false,
 		PromoteAsFirstClassSource:  false,
 		PromoteDirectToPage:        true,
 		AutoRecompile:              false,
@@ -347,6 +363,7 @@ func NormalizeDocNoteConfig(cfg *DocNoteConfig) *DocNoteConfig {
 	out.AllowViewerWrite = cfg.AllowViewerWrite
 	out.PromoteEnabled = cfg.PromoteEnabled
 	out.PromoteRequireWrite = cfg.PromoteRequireWrite
+	out.PromoteReviseSource = cfg.PromoteReviseSource
 	out.PromoteAsFirstClassSource = cfg.PromoteAsFirstClassSource
 	out.PromoteDirectToPage = cfg.PromoteDirectToPage
 	out.AutoRecompile = cfg.AutoRecompile
