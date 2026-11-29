@@ -527,13 +527,6 @@ export default {
         },
         parser: {
           title: 'Parser engine (optional)',
-          doclingModelsTitle: 'Docling offline models',
-          doclingModelsReady: 'All ready',
-          doclingModelsMissing: 'Some missing',
-          doclingModelsCategory: 'Category',
-          doclingModelsSize: 'Size',
-          doclingModelsUpdated: 'Manifest updated',
-          doclingModelsMissingHint: 'Some models missing; distribute per deploy/docling-models.VERSION',
           desc: 'How PDFs and Office files are parsed. Defaults work for most cases; adjust if you need OCR or special layouts.'
         },
         chunking: {
@@ -929,6 +922,9 @@ export default {
     newSession: 'New Chat',
     editDocument: 'Edit Document',
     rebuildDocument: 'Rebuild Document',
+    fetchLocalSource: 'Fetch (copy local source path)',
+    fetchLocalSourceDone: 'Local source path copied',
+    fetchLocalSourceUnavailable: 'Local vault path is not configured (LOCAL_VAULT_ROOTS)',
     rebuildConfirm: 'Rebuild document "{fileName}"? This will clear existing chunks and parse it again.',
     rebuildSubmitted: 'Rebuild task submitted',
     rebuildFailed: 'Rebuild failed. Please try again later',
@@ -2092,6 +2088,14 @@ export default {
     },
     system: 'System Settings',
     parser: {
+      doclingModelsTitle: 'Docling offline models',
+      doclingModelsDesc: 'Offline model inventory for the Docling parser (layout / table / OCR)',
+      doclingModelsReady: 'All ready',
+      doclingModelsMissing: 'Some missing',
+      doclingModelsCategory: 'Category',
+      doclingModelsSize: 'Size',
+      doclingModelsUpdated: 'Manifest updated',
+      doclingModelsMissingHint: 'Some models missing; distribute per deploy/docling-models.VERSION',
       title: 'Parser Engine',
       description: 'Document parser engine status and configuration. Settings here take priority over server environment variables. Leave empty to use environment variable defaults.',
       supportedFileTypes: 'Supported Formats',

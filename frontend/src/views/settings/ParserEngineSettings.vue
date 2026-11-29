@@ -89,40 +89,49 @@
             <p class="engine-card__desc">{{ getEngineDisplayDesc(engine.Name, engine.Description) }}</p>
           </div>
         </button>
+
+        <!-- Docling 离线模型清单（只读，来自 /system/parser-engines/docling-models）。
+             与其它引擎卡片同形：左侧 monogram 徽章 + 标题 + 状态徽 + 说明，
+             区别只在于它是只读信息卡（不可点击打开抽屉），故不给 active/hover 反馈。 -->
+        <div
+          v-if="doclingModels"
+          class="engine-card engine-card--docling docling-models-card"
+        >
+          <div class="engine-card__badge">{{ engineInitial('docling') }}</div>
+          <div class="engine-card__body">
+            <div class="engine-card__header">
+              <h3 class="engine-card__title">{{ $t('settings.parser.doclingModelsTitle') }}</h3>
+              <span
+                class="engine-card__status"
+                :class="doclingModels.available ? 'engine-card__status--on' : 'engine-card__status--err'"
+              >
+                <span class="engine-card__status-dot" />
+                {{ doclingModels.available ? $t('settings.parser.doclingModelsReady') : $t('settings.parser.doclingModelsMissing') }}
+              </span>
+            </div>
+            <p class="engine-card__desc">{{ $t('settings.parser.doclingModelsDesc') }}</p>
+            <table class="docling-models__table">
+              <tbody>
+                <tr v-for="m in doclingModels.models" :key="m.name">
+                  <td class="docling-models__name">{{ m.name }}</td>
+                  <td class="docling-models__cat">{{ m.category }}</td>
+                  <td class="docling-models__size">
+                    {{ m.present ? `${m.size_mb} MB` : $t('settings.parser.doclingModelsMissing') }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="docling-models__meta">
+              {{ $t('settings.parser.doclingModelsUpdated') }} {{ doclingModels.updated || '—' }} · {{ doclingModels.dir }}
+            </p>
+            <p v-if="!doclingModels.available" class="docling-models__hint">
+              {{ $t('settings.parser.doclingModelsMissingHint') }}
+            </p>
+          </div>
+        </div>
       </div>
 
     </template>
-
-    <!-- Docling 离线模型清单（只读，来自 /system/parser-engines/docling-models） -->
-    <div v-if="doclingModels" class="engine-card docling-models-card">
-      <div class="engine-card__header">
-        <h3 class="engine-card__title">{{ $t('settings.parser.doclingModelsTitle') }}</h3>
-        <span
-          class="engine-card__status"
-          :class="doclingModels.available ? 'engine-card__status--on' : 'engine-card__status--err'"
-        >
-          <span class="engine-card__status-dot" />
-          {{ doclingModels.available ? $t('settings.parser.doclingModelsReady') : $t('settings.parser.doclingModelsMissing') }}
-        </span>
-      </div>
-      <table class="docling-models__table">
-        <tbody>
-          <tr v-for="m in doclingModels.models" :key="m.name">
-            <td class="docling-models__name">{{ m.name }}</td>
-            <td class="docling-models__cat">{{ m.category }}</td>
-            <td class="docling-models__size">
-              {{ m.present ? `${m.size_mb} MB` : $t('settings.parser.doclingModelsMissing') }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <p class="docling-models__meta">
-        {{ $t('settings.parser.doclingModelsUpdated') }} {{ doclingModels.updated || '—' }} · {{ doclingModels.dir }}
-      </p>
-      <p v-if="!doclingModels.available" class="docling-models__hint">
-        {{ $t('settings.parser.doclingModelsMissingHint') }}
-      </p>
-    </div>
 
     <!-- 配置抽屉 — 用 SettingDrawer 包装，保持与 ModelEditorDialog 同款视觉/交互 -->
     <SettingDrawer
@@ -1207,12 +1216,20 @@ onMounted(loadAll)
 </style>
 
 <style scoped>
+/* Docling 离线模型卡：与其它引擎卡同形（.engine-card 的 provider-card 视觉），
+   但它是只读信息卡 —— 没有点击行为，因此去掉 pointer / hover 描边反馈。 */
 .docling-models-card {
-  margin-top: 12px;
-  padding: 12px 16px;
+  cursor: default;
+
+  &:hover {
+    border-color: var(--td-component-stroke);
+    box-shadow: none;
+  }
 }
+
 .docling-models__table {
   width: 100%;
+  margin-top: 6px;
   font-size: 13px;
   border-collapse: collapse;
 }
