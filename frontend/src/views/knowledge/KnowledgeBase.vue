@@ -12,6 +12,7 @@ import { useUIStore } from '@/stores/ui';
 import { useOrganizationStore } from '@/stores/organization';
 import { useAuthStore } from '@/stores/auth';
 import { permissionCanEditKB, permissionCanManageKB } from '@/utils/kbPermission';
+import { resolveLocalSourcePathAsync } from '@/utils';
 import { useChatResourcesStore } from '@/stores/chatResources';
 import { useEditorResourcesStore } from '@/stores/editorResources';
 import KnowledgeBaseEditorModal from './KnowledgeBaseEditorModal.vue';
@@ -1350,6 +1351,8 @@ type KnowledgeCard = {
   description?: string;
   file_name?: string;
   original_file_name?: string;
+  /** 文件夹路径（KB 内部分类），与本地素材库目录结构对应。 */
+  folder_path?: string;
   display_name?: string;
   title?: string;
   type?: string;
@@ -2154,9 +2157,31 @@ const downloadKnowledge = async (item: KnowledgeCard) => {
   }
 };
 
+/**
+ * 取件：把该文档在本地素材库里的**原文绝对路径**复制到剪贴板。
+ *
+ * 用途：开发时把知识库里的材料取回本地原文（Markdown 源文件），
+ * 直接给编辑器 / AI 工具读——不下载、不经过摘要与抽取层，拿到的就是一手内容。
+ * 只有运行时配置 LOCAL_VAULT_ROOTS 里配了该知识库根目录时菜单才会出现这一项。
+ */
+const fetchLocalSource = async (item: KnowledgeCard) => {
+  const path = await resolveLocalSourcePathAsync(kbId.value, item?.folder_path, item?.file_name);
+  if (!path) {
+    MessagePlugin.warning(t('knowledgeBase.fetchLocalSourceUnavailable'));
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(path);
+    MessagePlugin.success(`${t('knowledgeBase.fetchLocalSourceDone')}\n${path}`);
+  } catch {
+    // 非安全上下文 / 剪贴板被拒时兜底：弹窗让用户自己复制
+    window.prompt(t('knowledgeBase.fetchLocalSourceDone'), path);
+  }
+};
+
 // Bridge card-view actions back to existing per-card handlers.
 const handleCardAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'fetch-local',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2171,11 +2196,12 @@ const handleCardAction = (
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
+  if (action === 'fetch-local') return fetchLocalSource(item);
 };
 
 // Bridge list-view actions back to existing per-card handlers.
 const handleListAction = (
-  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage',
+  action: 'download' | 'edit' | 'reparse' | 'cancel-parse' | 'move' | 'move-folder' | 'delete' | 'view-trace' | 'batch-manage' | 'fetch-local',
   item: KnowledgeCard,
 ) => {
   const idx = (cardList.value || []).findIndex((i: KnowledgeCard) => i.id === item.id);
@@ -2187,6 +2213,7 @@ const handleListAction = (
   if (action === 'delete') return confirmDeleteKnowledge(idx, item);
   if (action === 'view-trace') return handleViewTrace(idx, item);
   if (action === 'batch-manage') return handleEnterBatchFromCard(item);
+  if (action === 'fetch-local') return fetchLocalSource(item);
 };
 
 // Clear selection on filter/tag/kb change to avoid acting on hidden items.

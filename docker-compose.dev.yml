@@ -352,10 +352,10 @@ services:
     container_name: WeKnora-odl-hybrid
     profiles:
       - odl-hybrid
-    ports:
-      # 宿主机侧换端口：5002 在开发机上被用代码启动的后端占用
-      # （容器之间仍走 odl-hybrid:5002，不受影响）
-      - "${ODL_HYBRID_PORT:-5012}:5002"
+    expose:
+      # 不发布宿主端口：容器之间走 odl-hybrid:5002，开发机无任何客户端从宿主访问它。
+      # 原先发布 5012 —— 但 5012 按《地址+端口.md》§二 归 Casdoor 本地源码实例。
+      - "5002"
     environment:
       # 开发机镜像与生产一样是完整版（docling 依赖 torch，裁不掉），
       # 所以可以真的开 OCR；开发阶段想省时间可以改成 --no-ocr。
@@ -376,7 +376,7 @@ services:
     # 127.0.0.1:5556 与 127.0.0.1:5173 的 vite dev）。当前开发环境的
     # WeKnora OIDC 走 Casdoor(5011)，dex 无客户端连接 → 标成 opt-in。
     # 需要时：docker compose --profile optional up -d dex
-    profiles: ["optional"]
+    profiles: ["optional", "dex", "full"]
     image: dexidp/dex:v2.43.1
     container_name: 小炬人-dex-dev
     ports:
@@ -384,9 +384,6 @@ services:
     volumes:
       - ./misc/dex-config.yaml:/etc/dex/config.yaml
     command: ["dex", "serve", "/etc/dex/config.yaml"]
-    profiles:
-      - dex
-      - full
     restart: unless-stopped
 
   # ---------------------------------------------------------------------------

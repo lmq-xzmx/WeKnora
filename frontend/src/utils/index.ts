@@ -2,16 +2,18 @@ import { MessagePlugin } from "tdesign-vue-next";
 import i18n from '@/i18n';
 import { shouldRejectKnowledgeFileType } from "./fileTypeVerification";
 
-// 声明全局运行时配置类型
-declare global {
-  interface Window {
-    __RUNTIME_CONFIG__?: {
-      MAX_FILE_SIZE_MB?: number;
-      MAX_SKILL_BUNDLE_SIZE_MB?: number;
-      DEFAULT_LOCALE?: string;
-    };
-  }
-}
+// 全局运行时配置类型声明在 ./localVaultPath（该模块同时承载「取件」逻辑）
+
+// 「取件」相关（独立模块，便于单测）
+export {
+  getLocalVaultRoots,
+  getVaultRoots,
+  hasLocalVaultRoot,
+  loadLocalVaultIndex,
+  resolveLocalSourceCandidates,
+  resolveLocalSourcePath,
+  resolveLocalSourcePathAsync,
+} from './localVaultPath';
 
 function positiveMegabytes(value: unknown, fallback: number): number {
   const n = typeof value === 'number' ? value : Number(value)

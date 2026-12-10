@@ -16,6 +16,11 @@ const props = defineProps<{
   traceVisible: boolean;
   /** Whether the knowledge base has a folder structure to file documents into. */
   foldersAvailable?: boolean;
+  /**
+   * 是否提供「取件」（复制本地原文路径）。
+   * 仅当运行时配置 LOCAL_VAULT_ROOTS 里配了这个知识库的本地根目录时才为 true。
+   */
+  localSourceAvailable?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -28,6 +33,7 @@ const emit = defineEmits<{
   (e: 'move-folder'): void;
   (e: 'batch-manage'): void;
   (e: 'delete'): void;
+  (e: 'fetch-local'): void;
 }>();
 
 
@@ -41,6 +47,16 @@ const fileName = computed(() => props.item.file_name || props.item.title || prop
 </script>
 
 <template>
+  <!-- 取件：复制本地原文路径（开发辅助） -->
+  <div
+    v-if="localSourceAvailable"
+    class="doc-action-menu-item"
+    @click.stop="emit('fetch-local')"
+  >
+    <t-icon class="icon" name="file-paste" />
+    <span>{{ $t('knowledgeBase.fetchLocalSource') }}</span>
+  </div>
+
   <!-- 下载原始文档 -->
   <div
     v-if="canDownload && (item.type === 'file' || item.type === 'manual')"
