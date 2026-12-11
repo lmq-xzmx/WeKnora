@@ -2631,7 +2631,8 @@ func (h *InitializationHandler) extractRelationsFromText(
 		logger.Error(ctx, "文本关系提取失败", err)
 		return nil, err
 	}
-	extractor.RemoveUnknownRelation(ctx, graph)
+	// Extract already applies the relation-type vocabulary (see
+	// Extractor.RemoveUnknownRelation); calling it again would be a no-op.
 
 	result := &TextRelationExtractionResponse{
 		Nodes:     graph.Node,

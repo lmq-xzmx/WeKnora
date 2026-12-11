@@ -211,20 +211,42 @@ func (e *Extractor) Extract(ctx context.Context, content string) (*types.GraphDa
 		logger.Errorf(ctx, "failed to parse graph: %v", err)
 		return nil, err
 	}
-	// e.RemoveUnknownRelation(ctx, graph)
+	e.RemoveUnknownRelation(ctx, graph)
 	return graph, nil
 }
 
-// RemoveUnknownRelation removes unknown relations from graph
+// RemoveUnknownRelation removes relations whose type is not in the
+// knowledge base's controlled relation vocabulary.
+//
+// The vocabulary is the KB's `extract_config.tags` — what the administrator
+// declared this knowledge base is about ("工作于"、"同事"、"朋友"). Without
+// this filter the model may invent any relation type, and the graph then
+// accumulates edges nobody asked for and no query can rely on.
+//
+// A knowledge base that declared no vocabulary is left alone: an empty
+// vocabulary means "not configured", not "nothing is allowed", and treating
+// it as the latter would silently drop every relation the extractor found.
 func (e *Extractor) RemoveUnknownRelation(ctx context.Context, graph *types.GraphData) {
+	if graph == nil {
+		return
+	}
 	relationType := make(map[string]bool)
 	for _, tag := range e.template.Tags {
-		relationType[tag] = true
+		if tag = strings.TrimSpace(tag); tag != "" {
+			relationType[tag] = true
+		}
+	}
+	if len(relationType) == 0 {
+		logger.Infof(ctx, "Relation type vocabulary is not configured, keeping every extracted relation")
+		return
 	}
 
-	relationNew := make([]*types.GraphRelation, 0)
+	relationNew := make([]*types.GraphRelation, 0, len(graph.Relation))
 	for _, relation := range graph.Relation {
-		if _, ok := relationType[relation.Type]; ok {
+		if relation == nil {
+			continue
+		}
+		if _, ok := relationType[strings.TrimSpace(relation.Type)]; ok {
 			relationNew = append(relationNew, relation)
 		} else {
 			logger.Infof(ctx, "Unknown relation type %s with %v, ignore it", relation.Type, e.template.Tags)
