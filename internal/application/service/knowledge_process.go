@@ -3109,7 +3109,9 @@ func (s *knowledgeService) updateChunkVector(ctx context.Context, kbID string, c
 			return metaErr
 		}
 		if meta != nil {
-			for _, q := range meta.GeneratedQuestions {
+			// Same rule as chunkService.syncChunkIndex: only questions that
+			// still describe the current body act as retrieval aliases.
+			for _, q := range meta.CurrentGeneratedQuestions(chunk.ContentRevision) {
 				if strings.TrimSpace(q.Question) != "" {
 					indexInfo = append(indexInfo, &types.IndexInfo{
 						Content: buildKnowledgeIndexContent(knowledge, q.Question), SourceID: types.GeneratedQuestionSourceID(chunk.ID, q.ID),

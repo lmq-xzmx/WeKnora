@@ -175,6 +175,36 @@ type Chunk struct {
 	// ContextHeader is a Markdown heading breadcrumb prepended when indexing.
 	// It is persisted so a later content edit can rebuild the same index input.
 	ContextHeader string `json:"-" gorm:"type:text"`
+	// StaleGeneratedQuestions lists the IDs of generated questions that were
+	// authored for an earlier revision of the chunk body. It is derived on
+	// every read (never persisted) so the UI and the retrieval index agree
+	// on which questions still describe the current text.
+	StaleGeneratedQuestions []string `json:"stale_generated_questions,omitempty" gorm:"-"`
+}
+
+// MarkStaleGeneratedQuestions recomputes the derived stale-question list from
+// the chunk's own metadata and body revision. It is the single place where
+// "this question no longer describes this body" is decided, so the API
+// response and the retrieval index can never drift apart.
+func (c *Chunk) MarkStaleGeneratedQuestions() {
+	if c == nil {
+		return
+	}
+	meta, err := c.DocumentMetadata()
+	if err != nil || meta == nil {
+		c.StaleGeneratedQuestions = nil
+		return
+	}
+	stale := meta.StaleGeneratedQuestions(c.ContentRevision)
+	if len(stale) == 0 {
+		c.StaleGeneratedQuestions = nil
+		return
+	}
+	ids := make([]string, 0, len(stale))
+	for _, q := range stale {
+		ids = append(ids, q.ID)
+	}
+	c.StaleGeneratedQuestions = ids
 }
 
 // ChunkRevision is an immutable snapshot of a superseded chunk revision.

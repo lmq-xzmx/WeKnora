@@ -60,14 +60,51 @@ type DocumentChunkMetadata struct {
 }
 
 // IsQuestionCurrent reports whether a generated question was authored for the
-// current chunk body. This is advisory metadata for the UI: questions remain
-// valid retrieval aliases across chunk edits. Legacy rows fall back to the
-// metadata-level revision.
+// current chunk body. A question written against an older body describes
+// content that no longer exists, so it must not keep acting as a retrieval
+// alias: the caller drops it from the index and the UI marks it stale.
+// Legacy rows fall back to the metadata-level revision.
 func (m *DocumentChunkMetadata) IsQuestionCurrent(question GeneratedQuestion, chunkRevision int) bool {
 	if question.ContentRevision != nil {
 		return *question.ContentRevision == chunkRevision
 	}
 	return m != nil && m.GeneratedQuestionsRevision == chunkRevision
+}
+
+// StaleGeneratedQuestions returns the questions that were authored for an
+// earlier revision of the chunk body. They stay in the metadata (so the UI can
+// show what changed and offer regeneration) but they no longer describe the
+// current text, so they must not be indexed as retrieval aliases.
+func (m *DocumentChunkMetadata) StaleGeneratedQuestions(chunkRevision int) []GeneratedQuestion {
+	if m == nil || len(m.GeneratedQuestions) == 0 {
+		return nil
+	}
+	stale := make([]GeneratedQuestion, 0, len(m.GeneratedQuestions))
+	for _, q := range m.GeneratedQuestions {
+		if !m.IsQuestionCurrent(q, chunkRevision) {
+			stale = append(stale, q)
+		}
+	}
+	if len(stale) == 0 {
+		return nil
+	}
+	return stale
+}
+
+// CurrentGeneratedQuestions returns the questions that still describe the
+// chunk body at chunkRevision. These are the only ones allowed to act as
+// retrieval aliases.
+func (m *DocumentChunkMetadata) CurrentGeneratedQuestions(chunkRevision int) []GeneratedQuestion {
+	if m == nil || len(m.GeneratedQuestions) == 0 {
+		return nil
+	}
+	current := make([]GeneratedQuestion, 0, len(m.GeneratedQuestions))
+	for _, q := range m.GeneratedQuestions {
+		if m.IsQuestionCurrent(q, chunkRevision) {
+			current = append(current, q)
+		}
+	}
+	return current
 }
 
 // GetQuestionStrings 返回问题内容字符串列表（兼容旧代码）

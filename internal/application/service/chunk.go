@@ -123,6 +123,7 @@ func (s *chunkService) GetChunkByID(ctx context.Context, id string) (*types.Chun
 	}
 
 	logger.Info(ctx, "Chunk retrieved successfully")
+	chunk.MarkStaleGeneratedQuestions()
 	return chunk, nil
 }
 
@@ -138,6 +139,7 @@ func (s *chunkService) GetChunkByIDOnly(ctx context.Context, id string) (*types.
 		logger.ErrorWithFields(ctx, err, map[string]interface{}{"chunk_id": id})
 		return nil, err
 	}
+	chunk.MarkStaleGeneratedQuestions()
 	return chunk, nil
 }
 
@@ -206,6 +208,9 @@ func (s *chunkService) ListPagedChunksByKnowledgeID(ctx context.Context,
 	}
 
 	logger.Infof(ctx, "Retrieved %d chunks out of %d total chunks", len(chunks), total)
+	for _, chunk := range chunks {
+		chunk.MarkStaleGeneratedQuestions()
+	}
 	return types.NewPageResult(total, page, chunks), nil
 }
 
@@ -703,7 +708,11 @@ func (s *chunkService) syncChunkIndex(ctx context.Context, chunk *types.Chunk) e
 		return err
 	}
 	if meta != nil {
-		for _, question := range meta.GeneratedQuestions {
+		// Only questions that still describe the current body may act as
+		// retrieval aliases. A question authored for an earlier revision
+		// points at text that no longer exists, so indexing it would answer
+		// with a body the question never asked about.
+		for _, question := range meta.CurrentGeneratedQuestions(chunk.ContentRevision) {
 			if strings.TrimSpace(question.Question) == "" {
 				continue
 			}

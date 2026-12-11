@@ -1082,7 +1082,13 @@ const getGeneratedQuestions = (item: any): GeneratedQuestion[] => {
   }
 };
 
+// 后端是失效判定的唯一事实源：它按 chunk 的 content_revision 与每个问题的
+// content_revision 比对，并把过期问题从召回面撤下。前端只负责展示，
+// 不再自己重算一遍 —— 两边各算一次必然会漂移。
 const hasStaleGeneratedQuestions = (item: any) => {
+  const staleIds = item?.stale_generated_questions;
+  if (Array.isArray(staleIds)) return staleIds.length > 0;
+  // 老后端没有这个字段时退回本地比对，保证功能不中断。
   const questions = getGeneratedQuestions(item);
   if (!questions.length) return false;
   try {
