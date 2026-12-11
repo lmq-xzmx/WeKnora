@@ -80,6 +80,13 @@ func prepareMessagesWithHistory(chatManage *types.ChatManage) []chat.Message {
 		"contexts": chatManage.RenderedContexts,
 	})
 	systemPrompt += "\n\n" + types.SourceDataBoundaryPrompt + "\n\n" + types.SourcedAnswerOutputPrompt
+	// The knowledge base's generated self-introduction: what it covers and
+	// which questions it can answer. The Agent path has always shown it; the
+	// ordinary QA path did not, so the same KB produced a routed answer on one
+	// path and a confused one on the other.
+	if profile := strings.TrimSpace(chatManage.KnowledgeBaseProfile); profile != "" {
+		systemPrompt += "\n\n" + profile
+	}
 	// The knowledge base's own answer-stage guidance goes after the boundary
 	// rules: it may shape how an answer reads, but it must not be able to
 	// reopen a question the boundary already closed.

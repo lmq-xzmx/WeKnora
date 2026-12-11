@@ -9,26 +9,38 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
-// collectAnswerInstructions renders the answer-stage guidance of every
-// knowledge base in scope as one system-prompt fragment.
+// kbPromptFragments holds the two per-knowledge-base fragments the answering
+// paths need: the operator-written answer instructions, and the generated
+// self-introduction of the knowledge base.
+type kbPromptFragments struct {
+	// Instructions is the answer-stage guidance, rendered and ready to append
+	// to a system prompt.
+	Instructions string
+	// Profile is the generated knowledge-base self-introduction, rendered and
+	// ready to append to a system prompt.
+	Profile string
+}
+
+// collectKBPromptFragments loads every knowledge base in scope once and
+// renders both fragments from it.
 //
 // It is resolved once per request, at the entry point, so the Agent path and
 // the ordinary QA path quote exactly the same guidance: the same KB must not
 // produce two different "house styles" depending on which pipeline answered.
 //
-// Knowledge bases are visited in a stable order so the rendered fragment does
+// Knowledge bases are visited in a stable order so the rendered fragments do
 // not change between runs (an unstable order would defeat prompt caching and
 // make answers non-reproducible).
 //
 // loadKB returns nil (without an error) for a KB that cannot be read; the
 // caller decides how a missing KB is reported.
-func collectAnswerInstructions(
+func collectKBPromptFragments(
 	ctx context.Context,
 	kbIDs []string,
 	loadKB func(context.Context, string) (*types.KnowledgeBase, error),
-) string {
+) kbPromptFragments {
 	if len(kbIDs) == 0 || loadKB == nil {
-		return ""
+		return kbPromptFragments{}
 	}
 	unique := make(map[string]struct{}, len(kbIDs))
 	for _, id := range kbIDs {
@@ -37,7 +49,7 @@ func collectAnswerInstructions(
 		}
 	}
 	if len(unique) == 0 {
-		return ""
+		return kbPromptFragments{}
 	}
 	ids := make([]string, 0, len(unique))
 	for id := range unique {
@@ -45,37 +57,39 @@ func collectAnswerInstructions(
 	}
 	sort.Strings(ids)
 
-	parts := make([]string, 0, len(ids))
+	instructionParts := make([]string, 0, len(ids))
+	profileParts := make([]string, 0, len(ids))
 	for _, id := range ids {
 		kb, err := loadKB(ctx, id)
 		if err != nil {
-			logger.Warnf(ctx, "collectAnswerInstructions: failed to load KB %s: %v", id, err)
+			logger.Warnf(ctx, "collectKBPromptFragments: failed to load KB %s: %v", id, err)
 			continue
 		}
 		if kb == nil {
 			continue
 		}
-		fragment := kb.AnswerConfig.AnswerInstructionsPrompt()
-		if fragment == "" {
-			continue
+		if fragment := kb.AnswerConfig.AnswerInstructionsPrompt(); fragment != "" {
+			instructionParts = append(instructionParts, fragment)
 		}
-		parts = append(parts, fragment)
+		if fragment := kb.GeneratedProfile.KnowledgeBaseProfilePrompt(); fragment != "" {
+			profileParts = append(profileParts, fragment)
+		}
 	}
-	if len(parts) == 0 {
-		return ""
+	return kbPromptFragments{
+		Instructions: strings.Join(instructionParts, "\n\n"),
+		Profile:      strings.Join(profileParts, "\n\n"),
 	}
-	return strings.Join(parts, "\n\n")
 }
 
-// resolveAnswerInstructions collects the answer-stage guidance for the
-// ordinary QA path.
+// resolveAnswerInstructions collects the answer-stage guidance and the
+// generated knowledge-base profile for the ordinary QA path.
 func (s *sessionService) resolveAnswerInstructions(
 	ctx context.Context, kbIDs []string,
-) string {
+) kbPromptFragments {
 	if s == nil || s.knowledgeBaseService == nil {
-		return ""
+		return kbPromptFragments{}
 	}
-	return collectAnswerInstructions(ctx, kbIDs, s.knowledgeBaseService.GetKnowledgeBaseByID)
+	return collectKBPromptFragments(ctx, kbIDs, s.knowledgeBaseService.GetKnowledgeBaseByID)
 }
 
 // resolveAgentAnswerInstructions is the Agent-side counterpart of
@@ -83,11 +97,11 @@ func (s *sessionService) resolveAnswerInstructions(
 // Agent and a plain QA session bound to the same KB answer in the same voice.
 func (s *agentService) resolveAgentAnswerInstructions(
 	ctx context.Context, kbIDs []string,
-) string {
+) kbPromptFragments {
 	if s == nil || s.knowledgeBaseService == nil {
-		return ""
+		return kbPromptFragments{}
 	}
-	return collectAnswerInstructions(ctx, kbIDs, s.knowledgeBaseService.GetKnowledgeBaseByID)
+	return collectKBPromptFragments(ctx, kbIDs, s.knowledgeBaseService.GetKnowledgeBaseByID)
 }
 
 // agentAnswerKBIDs returns the knowledge bases whose answer-stage guidance

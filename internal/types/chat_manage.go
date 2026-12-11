@@ -61,6 +61,13 @@ type PipelineRequest struct {
 	// and the ordinary QA path) quote the same guidance.
 	AnswerInstructions string `json:"-"`
 
+	// KnowledgeBaseProfile carries the generated self-introduction of the
+	// knowledge bases in scope, already rendered as a system-prompt fragment.
+	// The Agent path has always shown it; the ordinary QA path did not, so
+	// the same KB produced a routed answer on one path and a confused one on
+	// the other.
+	KnowledgeBaseProfile string `json:"-"`
+
 	// DataAnalysisEnabled controls whether the in-pipeline DuckDB SQL
 	// data-analysis stage runs. Off by default to avoid an extra LLM call on
 	// every RAG request that happens to retrieve CSV/Excel chunks.
@@ -274,6 +281,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			FAQDirectAnswerThreshold: c.FAQDirectAnswerThreshold,
 			FAQScoreBoost:            c.FAQScoreBoost,
 			AnswerInstructions:       c.AnswerInstructions,
+			KnowledgeBaseProfile:     c.KnowledgeBaseProfile,
 			DataAnalysisEnabled:      c.DataAnalysisEnabled,
 			Images:                   append([]string(nil), c.Images...),
 			VLMModelID:               c.VLMModelID,

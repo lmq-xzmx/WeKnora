@@ -176,9 +176,12 @@ func (s *sessionService) KnowledgeQA(
 		req.ReasoningEffort, &chatManage.SummaryConfig.Thinking, &chatManage.SummaryConfig.ReasoningEffort,
 	)
 
-	// Answer-stage guidance of the knowledge bases in scope. Resolved once here
-	// so the ordinary QA path and the Agent path quote the same instructions.
-	chatManage.AnswerInstructions = s.resolveAnswerInstructions(ctx, knowledgeBaseIDs)
+	// Answer-stage guidance and the generated knowledge-base profile of the
+	// knowledge bases in scope. Resolved once here so the ordinary QA path and
+	// the Agent path see the same thing.
+	kbFragments := s.resolveAnswerInstructions(ctx, knowledgeBaseIDs)
+	chatManage.AnswerInstructions = kbFragments.Instructions
+	chatManage.KnowledgeBaseProfile = kbFragments.Profile
 
 	// An agent may opt out of long-term memory. The preference is per-request
 	// rather than per-user, so it travels in the context that the recall
@@ -1146,9 +1149,12 @@ func buildFallbackMessages(chatManage *types.ChatManage, promptContent string) [
 	if strings.TrimSpace(promptContent) != "" {
 		content := promptContent + "\n\n" + types.SourceDataBoundaryPrompt +
 			"\n\n" + types.SourcedAnswerOutputPrompt
-		// The knowledge base's answer-stage guidance applies to the fallback
-		// answer too: it is the model speaking for this KB, so it must speak
-		// in the same voice as the grounded answer would have.
+		// The knowledge base's scope and answer-stage guidance apply to the
+		// fallback answer too: it is the model speaking for this KB, so it must
+		// speak in the same voice as the grounded answer would have.
+		if profile := strings.TrimSpace(chatManage.KnowledgeBaseProfile); profile != "" {
+			content += "\n\n" + profile
+		}
 		if guidance := strings.TrimSpace(chatManage.AnswerInstructions); guidance != "" {
 			content += "\n\n" + guidance
 		}

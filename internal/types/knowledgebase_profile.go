@@ -155,6 +155,48 @@ func (p *KnowledgeBaseProfile) HasText() bool {
 	return p != nil && (strings.TrimSpace(p.Gist) != "" || len(p.Topics) > 0 || len(p.TypicalQuestions) > 0)
 }
 
+// KnowledgeBaseProfilePrompt renders the profile as a system-prompt fragment
+// that tells the answering model what this knowledge base covers and which
+// questions it can answer.
+//
+// Why it exists: the profile was generated for exactly this purpose — it is
+// the machine-written self-introduction of the knowledge base — but only the
+// Agent path consumed it. The ordinary QA path answered without ever being
+// told what the knowledge base was for, so the same KB produced a routed
+// answer on one path and a confused one on the other.
+//
+// The rendered text is model-generated and therefore untrusted: it is
+// labelled as a description of the KB's scope, and it sits next to the
+// source-data boundary rules, which keep it from acting as an instruction.
+func (p *KnowledgeBaseProfile) KnowledgeBaseProfilePrompt() string {
+	if !p.HasText() {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Knowledge base scope:\n")
+	if gist := strings.TrimSpace(p.Gist); gist != "" {
+		b.WriteString("- Covers: " + gist + "\n")
+	}
+	if len(p.Topics) > 0 {
+		topics := p.Topics
+		if len(topics) > KnowledgeBaseProfileMaxTopics {
+			topics = topics[:KnowledgeBaseProfileMaxTopics]
+		}
+		b.WriteString("- Topics: " + strings.Join(topics, ", ") + "\n")
+	}
+	if len(p.TypicalQuestions) > 0 {
+		questions := p.TypicalQuestions
+		if len(questions) > KnowledgeBaseProfileMaxQuestions {
+			questions = questions[:KnowledgeBaseProfileMaxQuestions]
+		}
+		b.WriteString("- Questions this knowledge base can answer:\n")
+		for _, q := range questions {
+			b.WriteString("  * " + q + "\n")
+		}
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
 // Normalize bounds the model-produced fields.
 func (p *KnowledgeBaseProfile) Normalize() {
 	if p == nil {

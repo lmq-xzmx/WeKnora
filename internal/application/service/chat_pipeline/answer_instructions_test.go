@@ -50,3 +50,28 @@ func TestNoAnswerInstructionsMeansNoPromptNoise(t *testing.T) {
 	require.Len(t, messages, 2)
 	require.NotContains(t, messages[0].Content, "Knowledge base answer instructions")
 }
+
+// The generated knowledge-base profile must reach the answering model. Without
+// it the ordinary QA path answers without ever being told what the knowledge
+// base covers — while the Agent path does tell it.
+func TestKnowledgeBaseProfileReachesTheSystemPrompt(t *testing.T) {
+	cm := &types.ChatManage{}
+	cm.SummaryConfig.Prompt = "base"
+	cm.UserContent = "User request"
+	cm.KnowledgeBaseProfile = "Knowledge base scope:\n- Covers: 产品与售后政策"
+
+	messages := prepareMessagesWithHistory(cm)
+	require.Len(t, messages, 2)
+	require.Contains(t, messages[0].Content, "产品与售后政策")
+}
+
+// A knowledge base without a generated profile must not add prompt noise.
+func TestNoKnowledgeBaseProfileMeansNoPromptNoise(t *testing.T) {
+	cm := &types.ChatManage{}
+	cm.SummaryConfig.Prompt = "base"
+	cm.UserContent = "User request"
+
+	messages := prepareMessagesWithHistory(cm)
+	require.Len(t, messages, 2)
+	require.NotContains(t, messages[0].Content, "Knowledge base scope")
+}
