@@ -109,6 +109,7 @@ type agentService struct {
 	chunkService          interfaces.ChunkService
 	duckdb                *sql.DB
 	wikiPageService       interfaces.WikiPageService
+	wikiLintService       interfaces.WikiLintService
 	tenantService         interfaces.TenantService
 	messageService        interfaces.MessageService
 	memoryService         interfaces.MemoryService
@@ -140,6 +141,7 @@ func NewAgentService(
 	webSearchService interfaces.WebSearchService,
 	duckdb *sql.DB,
 	wikiPageService interfaces.WikiPageService,
+	wikiLintService interfaces.WikiLintService,
 	tenantService interfaces.TenantService,
 	messageService interfaces.MessageService,
 	memoryService interfaces.MemoryService,
@@ -171,6 +173,7 @@ func NewAgentService(
 		webSearchService:     webSearchService,
 		duckdb:               duckdb,
 		wikiPageService:      wikiPageService,
+		wikiLintService:      wikiLintService,
 		tenantService:        tenantService,
 		messageService:       messageService,
 		memoryService:        memoryService,
@@ -1298,6 +1301,8 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewWikiReadIssueTool(s.wikiPageService, wikiKBIDs)
 		case tools.ToolWikiUpdateIssue:
 			toolToRegister = tools.NewWikiUpdateIssueTool(s.wikiPageService, writableWikiKBIDs)
+		case tools.ToolWikiReadLint:
+			toolToRegister = tools.NewWikiReadLintTool(s.wikiLintService, wikiKBIDs)
 		case tools.ToolWikiWritePage:
 			toolToRegister = tools.NewWikiWritePageTool(
 				s.wikiPageService, writableWikiKBIDs, s.knowledgeService, wikiRoutes,

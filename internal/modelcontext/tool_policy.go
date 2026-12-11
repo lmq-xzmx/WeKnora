@@ -14,6 +14,7 @@ const (
 	toolDataAnalysis    = "data_analysis"
 	toolWikiReadIssue   = "wiki_read_issue"
 	toolWikiUpdateIssue = "wiki_update_issue"
+	toolWikiReadLint    = "wiki_read_lint"
 )
 
 var issueHandleShapeRE = regexp.MustCompile(`^i[1-9][0-9]*$`)
@@ -159,6 +160,12 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	toolWikiUpdateIssue: {
 		decodedIssueIDKeys:  map[string]struct{}{"issue_id": {}},
 		encodeKnownIssueIDs: true,
+	},
+	// The health ledger reports page slugs (human-readable labels, not
+	// durable handles) and lint descriptions. The output must be compacted
+	// so a durable ID quoted inside a description is re-compacted.
+	toolWikiReadLint: {
+		sourceOutput: true,
 	},
 	// Mutation tools echo the slug they acted on and surface validation errors
 	// that can quote a durable KB or document ID. They own no source arguments,

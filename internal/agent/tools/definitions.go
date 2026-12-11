@@ -73,6 +73,7 @@ const (
 	ToolWikiFlagIssue   = "wiki_flag_issue"
 	ToolWikiReadIssue   = "wiki_read_issue"
 	ToolWikiUpdateIssue = "wiki_update_issue"
+	ToolWikiReadLint    = "wiki_read_lint"
 )
 
 // AvailableTool defines a simple tool metadata used by settings APIs.
@@ -108,6 +109,7 @@ func AvailableToolDefinitions() []AvailableTool {
 		{Name: ToolWikiRenamePage, Label: "重命名Wiki", Description: "重命名Wiki页面并自动更新关联链接"},
 		{Name: ToolWikiDeletePage, Label: "删除Wiki", Description: "删除Wiki页面并自动清理关联死链"},
 		{Name: ToolWikiReadIssue, Label: "查看Wiki问题", Description: "查看特定的Wiki页面问题详情"},
+		{Name: ToolWikiReadLint, Label: "查看Wiki健康台账", Description: "查看Wiki页面的结构性问题（孤儿页/断链/失效引用/缺交叉引用/空内容）"},
 		{Name: ToolWikiUpdateIssue, Label: "更新Wiki问题状态", Description: "更新特定的Wiki页面问题状态"},
 	}
 }

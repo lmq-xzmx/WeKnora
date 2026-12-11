@@ -85,6 +85,7 @@ var ToolCapabilityRequirements = map[string]ToolRequirement{
 	"wiki_delete_page":     {AllOf: []KBCapability{CapWiki}},
 	"wiki_read_issue":      {AllOf: []KBCapability{CapWiki}},
 	"wiki_update_issue":    {AllOf: []KBCapability{CapWiki}},
+	"wiki_read_lint":       {AllOf: []KBCapability{CapWiki}},
 
 	// ---- Data analysis (reads table summary/column chunks from RAG ingest) ----
 	"data_analysis": {AnyOf: []KBCapability{CapVector, CapKeyword}, ConsumesFiles: true},

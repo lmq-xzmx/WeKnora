@@ -45,6 +45,7 @@ func TestEveryBuiltInToolDeclaresAModelHandlePolicy(t *testing.T) {
 		ToolWikiFlagIssue,
 		ToolWikiReadIssue,
 		ToolWikiUpdateIssue,
+		ToolWikiReadLint,
 	}
 	for _, name := range builtIns {
 		if !modelcontext.HasToolPolicy(name) {

@@ -67,6 +67,15 @@ func formatGroundingGuidance(names []string) string {
 			"both cover the same claim. An already adjudicated conflict carries the rationale in " +
 			"authority_note - follow that rationale instead of re-opening the dispute.\n")
 	}
+	if slices.Contains(names, tools.ToolWikiReadLint) {
+		b.WriteString("- wiki_read_lint reads the wiki health ledger: structural problems on the " +
+			"wiki pages (orphan pages, broken links, stale source references, missing cross " +
+			"references, empty content). Read it after writing or repairing a page, to check " +
+			"whether the edit left a structural problem behind, and fix what it reports. " +
+			"An auto-fixable finding can usually be repaired with wiki_replace_text or " +
+			"wiki_write_page; a broken link means the page it pointed at does not exist, so " +
+			"remove or repoint the link rather than inventing the target page.\n")
+	}
 	if slices.Contains(names, tools.ToolWebSearch) {
 		b.WriteString("- web_search is available: use it when relevant local evidence is missing, " +
 			"insufficient, or needs external/current verification. Prefer authoritative sources and " +
