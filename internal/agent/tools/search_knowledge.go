@@ -107,6 +107,14 @@ type SearchKnowledgeTool struct {
 	searchTargets        types.SearchTargets // Pre-computed unified search targets
 	rerankModel          rerank.Reranker
 	config               *config.Config // Global config for fallback values
+	// retrievalConfigProvider returns the tenant-level retrieval config for the
+	// current request. It is the same source the classic chat pipeline reads
+	// (tenants.retrieval_config), so the same question retrieves the same
+	// material whether it is asked in the Agent or in the classic pipeline.
+	//
+	// Optional: when nil — or when it yields nothing for this request — the
+	// global conversation config is used, exactly as before.
+	retrievalConfigProvider func(ctx context.Context) *types.RetrievalConfig
 	// patternFilter, when set, keeps only results whose text matches it.
 	// It is not exposed to the model; the MCP grep_chunks endpoint uses it
 	// to keep grep semantics on top of index-backed retrieval.
@@ -118,6 +126,26 @@ type SearchKnowledgeTool struct {
 func (t *SearchKnowledgeTool) WithPatternFilter(re *regexp.Regexp) *SearchKnowledgeTool {
 	t.patternFilter = re
 	return t
+}
+
+// WithTenantRetrievalConfig wires the tenant-level retrieval config into the
+// tool, so its thresholds and candidate-pool size stop being a second,
+// independent source of truth next to the classic chat pipeline's.
+func (t *SearchKnowledgeTool) WithTenantRetrievalConfig(
+	fn func(ctx context.Context) *types.RetrievalConfig,
+) *SearchKnowledgeTool {
+	t.retrievalConfigProvider = fn
+	return t
+}
+
+// tenantRetrievalConfig returns the tenant-level retrieval config for this
+// request, or nil when it cannot be resolved (no tenant in context, lookup
+// failed, or the tenant has none configured).
+func (t *SearchKnowledgeTool) tenantRetrievalConfig(ctx context.Context) *types.RetrievalConfig {
+	if t.retrievalConfigProvider == nil {
+		return nil
+	}
+	return t.retrievalConfigProvider(ctx)
 }
 
 // NewSearchKnowledgeTool creates a new search_knowledge tool.
@@ -226,7 +254,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	if t.patternFilter != nil {
 		retrievalLimit = searchKnowledgeMaxLimit
 	}
-	topK, vectorThreshold, keywordThreshold := t.retrievalParams(retrievalLimit)
+	topK, vectorThreshold, keywordThreshold := t.retrievalParams(ctx, retrievalLimit)
 	logger.Infof(ctx,
 		"[Tool][SearchKnowledge] query=%q mode=%s limit=%d top_k=%d targets=%d kbs=%d",
 		query, mode, limit, topK, len(searchTargets), len(kbIDs))
@@ -466,13 +494,32 @@ func annotateModeFallback(data map[string]interface{}, requested string, kbModes
 	}
 }
 
-// retrievalParams resolves the candidate pool size and recall thresholds from
-// the global configuration, with hard-coded fallbacks.
-func (t *SearchKnowledgeTool) retrievalParams(limit int) (topK int, vectorThreshold, keywordThreshold float64) {
+// retrievalParams resolves the candidate pool size and recall thresholds.
+//
+// Source order, per field:
+//  1. the tenant-level retrieval config (tenants.retrieval_config) — the same
+//     source the classic chat pipeline reads, so both entry points agree;
+//  2. the global conversation config (a deployment-wide default);
+//  3. hard-coded fallbacks.
+//
+// A field the tenant has not set falls through to the global value, so an
+// existing deployment that only tuned config.yaml keeps its behaviour.
+func (t *SearchKnowledgeTool) retrievalParams(ctx context.Context, limit int) (topK int, vectorThreshold, keywordThreshold float64) {
 	if t.config != nil && t.config.Conversation != nil {
 		topK = t.config.Conversation.EmbeddingTopK
 		vectorThreshold = t.config.Conversation.VectorThreshold
 		keywordThreshold = t.config.Conversation.KeywordThreshold
+	}
+	if rc := t.tenantRetrievalConfig(ctx); rc != nil {
+		if rc.EmbeddingTopK > 0 {
+			topK = rc.EmbeddingTopK
+		}
+		if rc.VectorThreshold > 0 {
+			vectorThreshold = rc.VectorThreshold
+		}
+		if rc.KeywordThreshold > 0 {
+			keywordThreshold = rc.KeywordThreshold
+		}
 	}
 	if topK <= 0 {
 		topK = searchKnowledgeMaxLimit
@@ -747,7 +794,7 @@ func (t *SearchKnowledgeTool) rerankResults(
 	for i, r := range results {
 		rows[i] = r.SearchResult
 	}
-	threshold := t.rerankThreshold()
+	threshold := t.rerankThreshold(ctx)
 	if orderOnly {
 		threshold = math.Inf(-1)
 	}
@@ -785,7 +832,13 @@ func faqMetadataFromResult(result *types.SearchResult) (*types.FAQChunkMetadata,
 	return (&types.Chunk{Metadata: result.ChunkMetadata}).FAQMetadata()
 }
 
-func (t *SearchKnowledgeTool) rerankThreshold() float64 {
+// rerankThreshold resolves the rerank score threshold, preferring the
+// tenant-level retrieval config over the global conversation config (see
+// retrievalParams for the full source order).
+func (t *SearchKnowledgeTool) rerankThreshold(ctx context.Context) float64 {
+	if rc := t.tenantRetrievalConfig(ctx); rc != nil && rc.RerankThreshold != 0 {
+		return rc.RerankThreshold
+	}
 	if t.config != nil && t.config.Conversation != nil && t.config.Conversation.RerankThreshold > 0 {
 		return t.config.Conversation.RerankThreshold
 	}

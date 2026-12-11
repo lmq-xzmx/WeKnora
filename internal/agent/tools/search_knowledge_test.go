@@ -165,14 +165,59 @@ func TestSearchKnowledgeRejectsOutOfScopeKnowledgeBase(t *testing.T) {
 }
 
 func TestRetrievalParamsFallBackAndNeverUndercutLimit(t *testing.T) {
+	ctx := context.Background()
 	tool := &SearchKnowledgeTool{config: &config.Config{Conversation: &config.ConversationConfig{EmbeddingTopK: 5}}}
-	topK, v, k := tool.retrievalParams(12)
+	topK, v, k := tool.retrievalParams(ctx, 12)
 	if topK != 12 || v != 0.6 || k != 0.5 {
 		t.Fatalf("retrievalParams = %d %.2f %.2f", topK, v, k)
 	}
 	bare := &SearchKnowledgeTool{}
-	if topK, _, _ := bare.retrievalParams(3); topK != searchKnowledgeMaxLimit {
+	if topK, _, _ := bare.retrievalParams(ctx, 3); topK != searchKnowledgeMaxLimit {
 		t.Fatalf("missing config should fall back to %d, got %d", searchKnowledgeMaxLimit, topK)
+	}
+}
+
+// The tenant-level retrieval config must win over the global conversation
+// config, field by field: a tenant that sets only the candidate-pool size
+// keeps the global thresholds for the fields it did not set.
+func TestRetrievalParamsPreferTenantConfigFieldByField(t *testing.T) {
+	ctx := context.Background()
+	tool := (&SearchKnowledgeTool{
+		config: &config.Config{Conversation: &config.ConversationConfig{
+			EmbeddingTopK:    5,
+			VectorThreshold: 0.2,
+			KeywordThreshold: 0.3,
+		}},
+	}).WithTenantRetrievalConfig(func(context.Context) *types.RetrievalConfig {
+		return &types.RetrievalConfig{EmbeddingTopK: 42}
+	})
+
+	topK, v, k := tool.retrievalParams(ctx, 10)
+	if topK != 42 {
+		t.Fatalf("tenant topK should win: got %d", topK)
+	}
+	if v != 0.2 || k != 0.3 {
+		t.Fatalf("unset tenant fields must fall back to global: got %.2f %.2f", v, k)
+	}
+}
+
+// A tenant that sets nothing keeps the deployment-wide defaults, and a
+// provider that yields nothing must not break the tool.
+func TestRetrievalParamsTenantConfigEmptyKeepsGlobalDefaults(t *testing.T) {
+	ctx := context.Background()
+	tool := (&SearchKnowledgeTool{
+		config: &config.Config{Conversation: &config.ConversationConfig{
+			EmbeddingTopK:    5,
+			VectorThreshold: 0.25,
+			KeywordThreshold: 0.35,
+		}},
+	}).WithTenantRetrievalConfig(func(context.Context) *types.RetrievalConfig {
+		return &types.RetrievalConfig{}
+	})
+
+	topK, v, k := tool.retrievalParams(ctx, 1)
+	if topK != 5 || v != 0.25 || k != 0.35 {
+		t.Fatalf("empty tenant config must keep global values: got %d %.2f %.2f", topK, v, k)
 	}
 }
 

@@ -165,7 +165,7 @@ func (s *Server) runSearchKnowledgeWithFilter(
 ) (*mcp.CallToolResult, error) {
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, searchTargetsFor(kbs), nil, s.cfg,
-	)
+	).WithTenantRetrievalConfig(s.tenantRetrievalConfig)
 	if pattern != nil {
 		tool.WithPatternFilter(pattern)
 	}
@@ -382,4 +382,25 @@ func jsonResult(v any) (*mcp.CallToolResult, error) {
 		return mcp.NewToolResultErrorFromErr("failed to encode result", err), nil
 	}
 	return mcp.NewToolResultStructured(v, string(raw)), nil
+}
+
+// tenantRetrievalConfig returns the tenant-level retrieval config for the
+// current request, so the MCP search tool uses the same thresholds and
+// candidate-pool size as the classic chat pipeline and the Agent tool.
+//
+// A failure to resolve the tenant is not an error: the tool falls back to the
+// global config, which is what it did before this wiring existed.
+func (s *Server) tenantRetrievalConfig(ctx context.Context) *types.RetrievalConfig {
+	if s.tenantService == nil {
+		return nil
+	}
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
+	if err != nil || tenant == nil {
+		return nil
+	}
+	return tenant.RetrievalConfig
 }

@@ -173,8 +173,22 @@ func TestExecuteReportsRerankRejection(t *testing.T) {
 func TestRerankThreshold_default(t *testing.T) {
 	t.Parallel()
 	tool := &SearchKnowledgeTool{}
-	if got := tool.rerankThreshold(); got != reranking.DefaultThreshold {
+	if got := tool.rerankThreshold(context.Background()); got != reranking.DefaultThreshold {
 		t.Fatalf("default threshold = %v, want %v", got, reranking.DefaultThreshold)
+	}
+}
+
+// The tenant's rerank threshold must win over the global one, so a threshold
+// tuned in the settings UI applies to the Agent tool too.
+func TestRerankThreshold_prefersTenantConfig(t *testing.T) {
+	t.Parallel()
+	tool := (&SearchKnowledgeTool{
+		config: &config.Config{Conversation: &config.ConversationConfig{RerankThreshold: 5}},
+	}).WithTenantRetrievalConfig(func(context.Context) *types.RetrievalConfig {
+		return &types.RetrievalConfig{RerankThreshold: -1.5}
+	})
+	if got := tool.rerankThreshold(context.Background()); got != -1.5 {
+		t.Fatalf("tenant threshold = %v, want -1.5", got)
 	}
 }
 

@@ -1232,7 +1232,7 @@ func (s *agentService) registerTools(
 				config.SearchTargets,
 				rerankModel,
 				s.cfg,
-			)
+			).WithTenantRetrievalConfig(s.tenantRetrievalConfig)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets)
 		case tools.ToolListDocuments:
@@ -1329,6 +1329,34 @@ func (s *agentService) registerTools(
 
 	logger.Infof(ctx, "Registered %d tools", len(registry.ListTools()))
 	return nil
+}
+
+// tenantRetrievalConfig returns the tenant-level retrieval config for the
+// current request.
+//
+// The Agent's search_knowledge tool used to read its thresholds and
+// candidate-pool size from the global conversation config, while the classic
+// chat pipeline read them from tenants.retrieval_config — two independent
+// sources for the same knobs, so the same question could retrieve different
+// material depending on which entry point asked it. Both now read the tenant
+// config; the global config remains the fallback for tenants that have not
+// set a value.
+//
+// A failure to resolve the tenant is not an error: the caller falls back to
+// the global config, which is what the Agent did before this wiring existed.
+func (s *agentService) tenantRetrievalConfig(ctx context.Context) *types.RetrievalConfig {
+	if s.tenantService == nil {
+		return nil
+	}
+	tenantID, ok := types.TenantIDFromContext(ctx)
+	if !ok {
+		return nil
+	}
+	tenant, err := s.tenantService.GetTenantByID(ctx, tenantID)
+	if err != nil || tenant == nil {
+		return nil
+	}
+	return tenant.RetrievalConfig
 }
 
 // withoutWikiWriteTools drops the tools that write Wiki state. They execute
