@@ -4108,6 +4108,11 @@ export default {
         description: 'CSV/Excel 요약에 비즈니스 배경과 필드 의미를 추가합니다',
         placeholder: '예: 판매 주문 테이블이며 금액 단위와 내부 상태 코드를 설명…'
       },
+      answerInstructions: {
+        label: '응답 지침',
+        description: '이 지식 베이스를 근거로 모델이 답변할 때 따를 지침입니다. 대상 독자, 결론의 순서, 반드시 밝혀야 할 사항 등을 지정합니다. 에이전트와 일반 질의응답 모두 적용됩니다',
+        placeholder: '예: 비전문가 고객에게 결론을 먼저 제시한 뒤 근거를 설명합니다. 금액은 원래 단위를 유지…'
+      },
       questionGeneration: {
         label: 'AI 질문 생성',
         description: '문서 파싱 시 대규모 모델을 호출하여 각 청크에 대한 관련 질문을 생성하여 검색 재현율을 향상시킵니다. 활성화하면 문서 파싱 시간이 증가합니다.',

@@ -454,12 +454,14 @@
           :question-generation="formData.questionGenerationConfig"
           :auto-tag="formData.autoTagConfig"
                     :profile-config="formData.profileConfig"
+          :answer-config="formData.answerConfig"
           :rag-enabled="formData.indexingStrategy?.vectorEnabled || formData.indexingStrategy?.keywordEnabled"
           :all-models="allModels"
           :table-metadata-instructions="formData.chunkingConfig.tableMetadataInstructions"
           @update:question-generation="handleQuestionGenerationUpdate"
           @update:auto-tag="(value) => { if (formData) formData.autoTagConfig = value }"
                     @update:profile-config="(value) => { if (formData) formData.profileConfig = value }"
+          @update:answer-config="(value) => { if (formData) formData.answerConfig = value }"
           @update:table-metadata-instructions="(value: string) => { if (formData) formData.chunkingConfig.tableMetadataInstructions = value }"
         />
       </div>
@@ -869,6 +871,9 @@ const initFormData = (type: 'document' | 'faq' = 'document') => {
       modelId: '',
       customInstructions: ''
     },
+    answerConfig: {
+      instructions: ''
+    },
     wikiConfig: {
       synthesisModelId: '',
       maxPagesPerIngest: 0,
@@ -1017,6 +1022,9 @@ const loadKBData = async (
         enabled: kb.profile_config?.enabled || false,
         modelId: kb.profile_config?.model_id || '',
         customInstructions: kb.profile_config?.custom_instructions || ''
+      },
+      answerConfig: {
+        instructions: kb.answer_config?.instructions || ''
       },
       wikiConfig: {
         synthesisModelId: kb.wiki_config?.synthesis_model_id || '',
@@ -1418,6 +1426,10 @@ const buildSubmitData = () => {
     enabled: formData.value.profileConfig?.enabled || false,
     model_id: formData.value.profileConfig?.modelId || '',
     custom_instructions: formData.value.profileConfig?.customInstructions || ''
+  }
+
+  data.answer_config = {
+    instructions: formData.value.answerConfig?.instructions || ''
   }
 
   if (formData.value.type === 'faq') {

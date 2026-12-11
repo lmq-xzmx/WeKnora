@@ -176,6 +176,10 @@ func (s *sessionService) KnowledgeQA(
 		req.ReasoningEffort, &chatManage.SummaryConfig.Thinking, &chatManage.SummaryConfig.ReasoningEffort,
 	)
 
+	// Answer-stage guidance of the knowledge bases in scope. Resolved once here
+	// so the ordinary QA path and the Agent path quote the same instructions.
+	chatManage.AnswerInstructions = s.resolveAnswerInstructions(ctx, knowledgeBaseIDs)
+
 	// An agent may opt out of long-term memory. The preference is per-request
 	// rather than per-user, so it travels in the context that the recall
 	// plugin reads.
@@ -1140,10 +1144,17 @@ func buildFallbackMessages(chatManage *types.ChatManage, promptContent string) [
 	// forbids prior knowledge ("reply ONLY based on retrieved information"),
 	// which directly contradicts the fallback's purpose.
 	if strings.TrimSpace(promptContent) != "" {
+		content := promptContent + "\n\n" + types.SourceDataBoundaryPrompt +
+			"\n\n" + types.SourcedAnswerOutputPrompt
+		// The knowledge base's answer-stage guidance applies to the fallback
+		// answer too: it is the model speaking for this KB, so it must speak
+		// in the same voice as the grounded answer would have.
+		if guidance := strings.TrimSpace(chatManage.AnswerInstructions); guidance != "" {
+			content += "\n\n" + guidance
+		}
 		messages = append(messages, chat.Message{
-			Role: "system",
-			Content: promptContent + "\n\n" + types.SourceDataBoundaryPrompt +
-				"\n\n" + types.SourcedAnswerOutputPrompt,
+			Role:    "system",
+			Content: content,
 		})
 	}
 

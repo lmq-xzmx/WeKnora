@@ -3924,6 +3924,11 @@ export default {
         description: 'Add business context and field semantics to CSV/Excel summaries for better retrieval',
         placeholder: 'For example: this is a sales-order table, amounts are in CNY, and status uses internal codes…'
       },
+      answerInstructions: {
+        label: 'Answer Instructions',
+        description: 'What the model must do when it answers from this knowledge base: who it answers for, what comes first, what must be stated. Both the agent and ordinary QA read it',
+        placeholder: 'For example: answer non-technical customers, lead with the conclusion then the evidence; keep the original units for amounts…'
+      },
       multimodal: {
         label: 'Multimodal Feature',
         description: 'Enable understanding of multimodal content such as images',

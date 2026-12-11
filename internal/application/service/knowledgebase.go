@@ -546,6 +546,9 @@ func (s *knowledgeBaseService) UpdateKnowledgeBase(ctx context.Context,
 			profileWasEnabled = kb.ProfileConfig.IsEnabled()
 			kb.ProfileConfig = config.ProfileConfig
 		}
+		if config.AnswerConfig != nil {
+			kb.AnswerConfig = config.AnswerConfig
+		}
 		// Update indexing strategy — syncs to ExtractConfig for backward compat
 		if config.IndexingStrategy != nil {
 			if !config.IndexingStrategy.HasAnyIndexing() {

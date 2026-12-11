@@ -253,6 +253,10 @@ func (s *agentService) CreateAgentEngine(
 		systemPromptTemplate,
 	)
 	engine.SetAppConfig(s.cfg)
+	// The bound knowledge bases' answer-stage guidance. The ordinary QA path
+	// applies the same guidance, so one KB speaks with one voice whichever
+	// pipeline served the question.
+	engine.SetAnswerInstructions(s.resolveAgentAnswerInstructions(ctx, s.agentAnswerKBIDs(config)))
 	pinnedMCP := s.resolvePinnedMCPServiceInfos(ctx, config)
 	s.attachPinnedMCPToolNames(toolRegistry, pinnedMCP)
 	engine.SetPinnedMentions(

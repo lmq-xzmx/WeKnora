@@ -279,6 +279,8 @@ export function updateKnowledgeBase(id: string, data: {
     };
     auto_tag_config?: { enabled: boolean; model_id?: string; max_tags?: number; skip_if_tagged?: boolean };
     profile_config?: KnowledgeBaseProfileConfig;
+    /** Answer-stage instructions: what the model must do when it answers from this KB. */
+    answer_config?: KnowledgeBaseAnswerConfig;
     indexing_strategy?: {
       vector_enabled: boolean;
       keyword_enabled: boolean;
@@ -295,6 +297,11 @@ export interface KnowledgeBaseProfileConfig {
   enabled: boolean;
   model_id?: string;
   custom_instructions?: string;
+}
+
+/** Answer-stage instructions of a knowledge base. */
+export interface KnowledgeBaseAnswerConfig {
+  instructions?: string;
 }
 
 export interface KnowledgeBaseProfileNamedCount {

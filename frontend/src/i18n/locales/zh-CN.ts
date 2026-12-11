@@ -4110,6 +4110,11 @@ export default {
         description: '为 CSV/Excel 摘要补充业务背景和字段语义，帮助后续检索理解表格内容',
         placeholder: '例如：这是销售订单表，金额单位为元，status 字段使用公司内部状态码…'
       },
+      answerInstructions: {
+        label: '回答要求',
+        description: '模型依据本知识库作答时遵循的要求，例如面向谁回答、先给什么、必须注明什么。智能体与传统问答都会读到它',
+        placeholder: '例如：面向不懂技术的客户，先给结论再给依据；涉及金额时保留原始单位…'
+      },
       questionGeneration: {
         label: 'AI 问题生成',
         description: '解析文档时调用大模型为每个分块生成相关问题，提高检索召回率。启用后会增加文档解析耗时。',

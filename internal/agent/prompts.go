@@ -412,6 +412,11 @@ type BuildSystemPromptOptions struct {
 	MemoryPrompt     string
 	ProtocolPrompt   string
 	WorkspaceLayout  sandbox.WorkspaceLayout
+	// AnswerInstructions carries the answer-stage guidance of the bound
+	// knowledge bases, already rendered as a system-prompt fragment. The same
+	// guidance is applied on the ordinary QA path, so one KB speaks with one
+	// voice no matter which pipeline answered.
+	AnswerInstructions string
 }
 
 // BuildSystemPrompt builds the progressive RAG system prompt
@@ -514,6 +519,15 @@ func BuildSystemPromptSections(
 	sections = append(sections, SystemPromptSection{"sources", sources},
 		SystemPromptSection{"tools", formatToolGuidanceForMode(names, skillInstallMode, layout)},
 		SystemPromptSection{"output", types.SourcedAnswerOutputPrompt})
+	if options != nil {
+		// The knowledge base's answer-stage guidance. It goes after the
+		// boundary rules for the same reason it does on the QA path: it may
+		// shape how the answer reads, not what the model is allowed to treat
+		// as instruction.
+		if guidance := strings.TrimSpace(options.AnswerInstructions); guidance != "" {
+			sections = append(sections, SystemPromptSection{"kb_answer_instructions", guidance})
+		}
+	}
 	if options != nil {
 		if !skillInstallMode && slices.Contains(names, "read_file") && len(options.SkillsMetadata) > 0 {
 			sections = append(sections, SystemPromptSection{

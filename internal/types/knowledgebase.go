@@ -112,6 +112,12 @@ type KnowledgeBase struct {
 	// ProfileConfig controls automatic generation of the knowledge-base
 	// description from per-document profiles (document knowledge bases only).
 	ProfileConfig *KnowledgeBaseProfileConfig `yaml:"profile_config" json:"profile_config" gorm:"column:profile_config;type:json"` //nolint:lll // one-line struct tag
+	// AnswerConfig holds the knowledge base's answer-stage instructions: what
+	// the answering model should do when it answers from this KB (audience,
+	// tone, required caveats). It is the answer-stage counterpart of the
+	// per-pipeline instruction slots (VLM / question generation / extraction),
+	// which only steer ingestion and therefore never reach the answer.
+	AnswerConfig *AnswerConfig `yaml:"answer_config" json:"answer_config" gorm:"column:answer_config;type:json"` //nolint:lll // one-line struct tag
 	// GeneratedProfile is the machine-generated description: a gist, merged
 	// topics, typical questions and the aggregate snapshot they came from. It
 	// never overwrites the user-authored Description; both are shown to agents.
@@ -170,6 +176,9 @@ type KnowledgeBaseConfig struct {
 	// ProfileConfig controls optional automatic knowledge-base description
 	// generation. nil means "no change" when updating.
 	ProfileConfig *KnowledgeBaseProfileConfig `yaml:"profile_config" json:"profile_config"`
+	// AnswerConfig carries the answer-stage instructions for this knowledge
+	// base. nil means "no change" when updating.
+	AnswerConfig *AnswerConfig `yaml:"answer_config" json:"answer_config"`
 	// IndexingStrategy controls which indexing pipelines are active.
 	// nil means "no change" when updating (preserves existing strategy).
 	IndexingStrategy *IndexingStrategy `yaml:"indexing_strategy"       json:"indexing_strategy"`

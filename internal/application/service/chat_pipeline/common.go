@@ -80,6 +80,12 @@ func prepareMessagesWithHistory(chatManage *types.ChatManage) []chat.Message {
 		"contexts": chatManage.RenderedContexts,
 	})
 	systemPrompt += "\n\n" + types.SourceDataBoundaryPrompt + "\n\n" + types.SourcedAnswerOutputPrompt
+	// The knowledge base's own answer-stage guidance goes after the boundary
+	// rules: it may shape how an answer reads, but it must not be able to
+	// reopen a question the boundary already closed.
+	if guidance := strings.TrimSpace(chatManage.AnswerInstructions); guidance != "" {
+		systemPrompt += "\n\n" + guidance
+	}
 	// Memory goes at the end of the system prompt, after the retrieved-context
 	// placeholders have been rendered, so a remembered sentence can never be
 	// substituted into prompt structure.

@@ -174,6 +174,22 @@
         </div>
       </div>
 
+      <div class="setting-row setting-row-vertical">
+        <div class="setting-info">
+          <label>{{ $t('knowledgeEditor.advanced.answerInstructions.label') }}</label>
+          <p class="desc">{{ $t('knowledgeEditor.advanced.answerInstructions.description') }}</p>
+        </div>
+        <div class="setting-control">
+          <t-textarea
+            v-model="localAnswer.instructions"
+            :placeholder="$t('knowledgeEditor.advanced.answerInstructions.placeholder')"
+            :maxlength="4000"
+            :autosize="{ minRows: 3, maxRows: 8 }"
+            @change="emitAnswer"
+          />
+        </div>
+      </div>
+
     </div>
   </div>
 </template>
@@ -201,10 +217,15 @@ interface ProfileConfig {
   customInstructions: string
 }
 
+interface AnswerConfig {
+  instructions: string
+}
+
 interface Props {
   questionGeneration?: QuestionGenerationConfig
   autoTag?: AutoTagConfig
   profileConfig?: ProfileConfig
+  answerConfig?: AnswerConfig
   ragEnabled?: boolean
   allModels?: any[]
   embedded?: boolean
@@ -219,6 +240,7 @@ const emit = defineEmits<{
   'update:questionGeneration': [value: QuestionGenerationConfig]
   'update:autoTag': [value: AutoTagConfig]
   'update:profileConfig': [value: ProfileConfig]
+  'update:answerConfig': [value: AnswerConfig]
   'update:tableMetadataInstructions': [value: string]
 }>()
 
@@ -234,6 +256,18 @@ watch(() => props.profileConfig, (newVal) => {
 
 const emitProfile = () => {
   emit('update:profileConfig', { ...localProfile.value })
+}
+
+const localAnswer = ref<AnswerConfig>(
+  props.answerConfig ? { ...props.answerConfig } : { instructions: '' }
+)
+
+watch(() => props.answerConfig, (newVal) => {
+  if (newVal) localAnswer.value = { ...newVal }
+}, { deep: true })
+
+const emitAnswer = () => {
+  emit('update:answerConfig', { ...localAnswer.value })
 }
 
 const localQuestionGeneration = ref<QuestionGenerationConfig>(

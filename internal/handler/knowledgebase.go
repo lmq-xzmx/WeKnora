@@ -782,6 +782,7 @@ func (h *KnowledgeBaseHandler) UpdateKnowledgeBase(c *gin.Context) {
 			ImageProcessingConfig: req.Config.ImageProcessingConfig,
 			WikiConfig:            req.Config.WikiConfig,
 			ProfileConfig:         req.Config.ProfileConfig,
+			AnswerConfig:          req.Config.AnswerConfig,
 		}
 		if err := validateKnowledgeBasePromptInstructions(probe); err != nil {
 			c.Error(err)

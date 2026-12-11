@@ -80,6 +80,10 @@ type AgentEngine struct {
 	allowSteerOverrun bool // one extra ReAct round after a loop-end inject past MaxIterations
 	steerOverruns     int  // how many times this turn has already used the extra round
 	workspaceLayout   sandbox.WorkspaceLayout
+	// answerInstructions carries the answer-stage guidance of the bound
+	// knowledge bases. It is resolved by the caller so the Agent path and
+	// the ordinary QA path quote the same guidance for the same KB.
+	answerInstructions string
 }
 
 // maxSteerOverruns caps loop-end injects past MaxIterations. One extra round
@@ -162,12 +166,13 @@ func (e *AgentEngine) SetWorkspaceLayout(layout sandbox.WorkspaceLayout) {
 
 func (e *AgentEngine) systemPromptOptions(ctx context.Context) *BuildSystemPromptOptions {
 	opts := &BuildSystemPromptOptions{
-		Language:         types.LanguageNameFromContext(ctx),
-		Config:           e.appConfig,
-		SkillInstallMode: e.config.SkillInstallMode(),
-		MemoryPrompt:     e.memoryPrompt,
-		ProtocolPrompt:   e.modelContext.ProtocolPrompt(),
-		WorkspaceLayout:  e.workspaceLayout,
+		Language:           types.LanguageNameFromContext(ctx),
+		Config:             e.appConfig,
+		SkillInstallMode:   e.config.SkillInstallMode(),
+		MemoryPrompt:       e.memoryPrompt,
+		ProtocolPrompt:     e.modelContext.ProtocolPrompt(),
+		WorkspaceLayout:    e.workspaceLayout,
+		AnswerInstructions: e.answerInstructions,
 	}
 	if e.skillsManager != nil && e.skillsManager.IsEnabled() {
 		opts.SkillsMetadata = e.skillsManager.GetAllMetadata()
@@ -206,6 +211,15 @@ func (e *AgentEngine) buildSystemPrompt(ctx context.Context) string {
 // input leaves the system prompt untouched.
 func (e *AgentEngine) SetMemoryPrompt(prompt string) {
 	e.memoryPrompt = prompt
+}
+
+// SetAnswerInstructions supplies the knowledge bases' answer-stage guidance
+// for this run. Empty input leaves the system prompt untouched.
+func (e *AgentEngine) SetAnswerInstructions(guidance string) {
+	if e == nil {
+		return
+	}
+	e.answerInstructions = guidance
 }
 
 // NewAgentEngineWithSkills creates a new agent engine with skills support

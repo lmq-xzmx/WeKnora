@@ -55,6 +55,12 @@ type PipelineRequest struct {
 	FAQDirectAnswerThreshold float64 `json:"-"`
 	FAQScoreBoost            float64 `json:"-"`
 
+	// AnswerInstructions carries the answer-stage guidance of the knowledge
+	// bases in scope, already rendered as a system-prompt fragment. It is
+	// resolved once at request entry so both answering paths (the Agent path
+	// and the ordinary QA path) quote the same guidance.
+	AnswerInstructions string `json:"-"`
+
 	// DataAnalysisEnabled controls whether the in-pipeline DuckDB SQL
 	// data-analysis stage runs. Off by default to avoid an extra LLM call on
 	// every RAG request that happens to retrieve CSV/Excel chunks.
@@ -267,6 +273,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			FAQPriorityEnabled:       c.FAQPriorityEnabled,
 			FAQDirectAnswerThreshold: c.FAQDirectAnswerThreshold,
 			FAQScoreBoost:            c.FAQScoreBoost,
+			AnswerInstructions:       c.AnswerInstructions,
 			DataAnalysisEnabled:      c.DataAnalysisEnabled,
 			Images:                   append([]string(nil), c.Images...),
 			VLMModelID:               c.VLMModelID,
