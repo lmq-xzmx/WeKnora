@@ -31,6 +31,10 @@ const wikiBoostFactor = 1.3
 // 若将来要把 wiki 页接回检索管线（等价于重新实现 syncToChunk），这里是
 // 现成的落点；删掉反而要在重新做时再写一遍。
 //
+// 保留不等于「静默空转」：插件在注册时记录一次自己当前是空转的（见
+// NewPluginWikiBoost），这样运维看日志就知道这条加权**没有生效**，
+// 而不是以为它一直在悄悄加权。
+//
 // 详见 docs/self-governance/自维护改造评估.md §二·补五 N7 与 §7.6·补 D1。
 type PluginWikiBoost struct {
 	kbService interfaces.KnowledgeBaseService
@@ -42,6 +46,11 @@ func NewPluginWikiBoost(eventManager *EventManager, kbService interfaces.Knowled
 		kbService: kbService,
 	}
 	eventManager.Register(p)
+	logger.Infof(context.Background(),
+		"WikiBoost: registered but inert — wiki pages are not in the recall surface "+
+			"(chunk_type='wiki_page' has no producer since 2026-04-08; Wiki serves browse + Agent). "+
+			"The %.1fx rerank weight applies to nothing until wiki pages are indexed again.",
+		wikiBoostFactor)
 	return p
 }
 

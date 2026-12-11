@@ -287,12 +287,6 @@ func TestWikiGraphDataJSON(t *testing.T) {
 	}
 }
 
-func TestChunkTypeWikiPage(t *testing.T) {
-	if ChunkTypeWikiPage != "wiki_page" {
-		t.Errorf("ChunkTypeWikiPage should be 'wiki_page', got '%s'", ChunkTypeWikiPage)
-	}
-}
-
 func TestWikiExtractionGranularity_IsValid(t *testing.T) {
 	valid := []WikiExtractionGranularity{
 		WikiExtractionFocused,

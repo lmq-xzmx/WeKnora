@@ -23,10 +23,6 @@ const (
 	ChunkTypeImageCaption ChunkType = "image_caption"
 	// ChunkTypeSummary 表示摘要类型的 Chunk
 	ChunkTypeSummary = "summary"
-	// ChunkTypeEntity 表示实体类型的 Chunk
-	ChunkTypeEntity ChunkType = "entity"
-	// ChunkTypeRelationship 表示关系类型的 Chunk
-	ChunkTypeRelationship ChunkType = "relationship"
 	// ChunkTypeFAQ 表示 FAQ 条目 Chunk
 	ChunkTypeFAQ ChunkType = "faq"
 	// ChunkTypeWebSearch 表示 Web 搜索结果的 Chunk
@@ -35,7 +31,12 @@ const (
 	ChunkTypeTableSummary ChunkType = "table_summary"
 	// ChunkTypeTableColumn 表示数据表列描述的 Chunk
 	ChunkTypeTableColumn ChunkType = "table_column"
-	// ChunkTypeWikiPage 表示 Wiki 页面同步的 Chunk，用于将 wiki 页面接入现有检索管线
+	// ChunkTypeWikiPage 表示 Wiki 页面同步的 Chunk，用于将 wiki 页面接入现有检索管线。
+	//
+	// ⚠️ 当前**没有生产者**：唯一创建该类型 chunk 的函数 `syncToChunk` 已于
+	// 2026-04-08 随重构删除。Wiki 的产品定位是「浏览 + Agent」，不回召回面，
+	// 所以这里不需要补生产者。常量与它的唯一消费者（wiki 重排加权）都保留，
+	// 作为将来把 Wiki 接回检索管线时的现成落点。
 	ChunkTypeWikiPage ChunkType = "wiki_page"
 )
 
